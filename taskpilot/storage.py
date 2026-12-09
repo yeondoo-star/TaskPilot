@@ -287,8 +287,18 @@ def add_task(
         importance_source,
     ) = _importance_values(name, normalized_description, provided_importance, importance_override)
     normalized_status = _validate_status(status)
+    normalized_project = _text_or_default(project, DEFAULT_PROJECT)
+    normalized_assignee = _text_or_default(assignee, DEFAULT_ASSIGNEE)
     now = _now_iso()
     tasks = load_tasks(csv_path)
+    duplicate = (
+        (tasks["task_name"].astype(str) == name)
+        & (tasks["due_date"].astype(str) == due_date_text)
+        & (tasks["project"].astype(str) == normalized_project)
+        & (tasks["assignee"].astype(str) == normalized_assignee)
+    )
+    if duplicate.any():
+        raise ValueError("동일한 업무명·마감일·프로젝트·담당자 조합이 이미 등록되어 있습니다.")
     next_id = int(tasks["id"].max()) + 1 if not tasks.empty else 1
     normalized_predecessors = validate_predecessors(tasks, next_id, predecessor_ids)
     impact_level, impact_source = _automatic_impact_values(name, normalized_description)
@@ -299,8 +309,8 @@ def add_task(
         "importance": normalized_importance,
         "estimated_hours": normalized_hours,
         "completed": normalized_status == COMPLETED_STATUS,
-        "project": _text_or_default(project, DEFAULT_PROJECT),
-        "assignee": _text_or_default(assignee, DEFAULT_ASSIGNEE),
+        "project": normalized_project,
+        "assignee": normalized_assignee,
         "status": normalized_status,
         "description": normalized_description,
         "created_at": now,

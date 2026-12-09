@@ -18,6 +18,8 @@ from taskpilot.core import (
     smart_rank_tasks,
 )
 from taskpilot.importance import evaluate_importance
+from taskpilot.nlp import kst_today as nlp_kst_today
+from taskpilot.nlp import parse_natural_task
 from taskpilot.planning import generate_daily_plan, kst_today
 from taskpilot.reports import (
     build_weekly_report_markdown,
@@ -44,6 +46,17 @@ from taskpilot.storage import (
 DATA_PATH = Path(__file__).parent / "data" / "tasks.csv"
 PROJECTS_PATH = Path(__file__).parent / "data" / "projects.csv"
 STATUS_OPTIONS = ["대기", ACTIVE_STATUS, "검토 중", COMPLETED_STATUS]
+
+
+def parse_predecessor_text(value: str) -> list[int]:
+    """Convert the optional comma-separated UI value into dependency IDs."""
+    text = value.strip()
+    if not text:
+        return []
+    try:
+        return [int(item.strip()) for item in text.split(",") if item.strip()]
+    except ValueError as error:
+        raise ValueError("선행 업무 ID는 쉼표로 구분한 양의 정수로 입력하세요.") from error
 
 st.set_page_config(page_title="TaskPilot v2.1", page_icon="✅", layout="wide")
 st.title("TaskPilot v2.1")
@@ -74,24 +87,71 @@ with st.sidebar:
     st.caption("중요도는 업무명과 설명을 바탕으로 규칙 기반으로 자동 산정됩니다. 마감일과 예상 소요시간은 중요도에 반영하지 않습니다.")
     importance_feedback = st.session_state.pop("importance_feedback", None)
     if importance_feedback:
-        st.success(f"업무를 CSV에 저장했습니다. 자동 산정 중요도: {importance_feedback['importance']}/5")
+        st.success(f"업무를 CSV에 저장했습니다. 자동 산정 중요도: {importance_feedback['importance']}/5 · 영향도: {importance_feedback['impact_level']}")
         st.caption(f"판단 근거: {importance_feedback['reason']}")
-    with st.form("add_task_form", clear_on_submit=True):
-        task_name = st.text_input("업무명", max_chars=100, placeholder="예: 주간 보고서 작성")
-        project = st.selectbox("프로젝트", project_names)
-        assignee_choice = st.selectbox("기존 담당자 선택", ["직접 입력"] + assignee_names)
-        assignee_input = st.text_input("담당자", value=DEFAULT_ASSIGNEE, max_chars=50)
-        status = st.selectbox("상태", STATUS_OPTIONS, index=0)
-        due_date = st.date_input("마감일", value=date.today())
-        estimated_hours = st.number_input(
-            "예상 소요 시간", min_value=0.5, max_value=100.0, value=1.0, step=0.5
+
+    st.subheader("자연어 기반 업무 등록")
+    st.caption("문장을 추출해도 저장되지 않습니다. 결과를 확인·수정한 뒤 아래 ‘업무 저장’을 눌러야만 CSV에 저장됩니다.")
+    natural_text = st.text_area(
+        "자연어 업무 입력",
+        placeholder="예: 내일까지 고객사 피드백 정리 2시간",
+        key="natural_task_input",
+        max_chars=500,
+    )
+    if st.button("업무 정보 추출", key="extract_natural_task"):
+        parsed = parse_natural_task(natural_text, reference_date=nlp_kst_today())
+        st.session_state["natural_parse_result"] = parsed
+        if parsed["task_name"]:
+            st.session_state["new_task_name"] = parsed["task_name"]
+        if parsed["due_date"] is not None:
+            st.session_state["new_due_date"] = parsed["due_date"]
+        if parsed["estimated_hours"] is not None:
+            st.session_state["new_estimated_hours"] = parsed["estimated_hours"]
+        st.rerun()
+
+    natural_parse = st.session_state.get("natural_parse_result")
+    if natural_parse:
+        st.caption(f"추출 기준일: {natural_parse['reference_date'].isoformat()} (KST)")
+        if natural_parse["warnings"]:
+            st.warning(" · ".join(natural_parse["warnings"]))
+        if natural_parse["notes"]:
+            st.info(" · ".join(natural_parse["notes"]))
+        preview = evaluate_importance(
+            str(natural_parse["task_name"]),
+            str(st.session_state.get("new_description", "")),
         )
-        description = st.text_area("업무 설명", max_chars=1000, placeholder="업무의 목적·범위·완료 기준을 입력하세요.")
+        st.caption(
+            f"자동 평가 미리보기: 중요도 {preview['importance']}/5 · 영향도 {preview['impact_scope']} · "
+            f"판단 근거: {preview['reason']}"
+        )
+
+    st.session_state.setdefault("new_task_name", "")
+    st.session_state.setdefault("new_due_date", nlp_kst_today())
+    st.session_state.setdefault("new_estimated_hours", 1.0)
+    st.session_state.setdefault("new_description", "")
+    with st.form("add_task_form", clear_on_submit=True):
+        task_name = st.text_input("업무명", max_chars=100, placeholder="예: 주간 보고서 작성", key="new_task_name")
+        project = st.selectbox("프로젝트", project_names, key="new_project")
+        assignee_choice = st.selectbox("기존 담당자 선택", ["직접 입력"] + assignee_names, key="new_assignee_choice")
+        assignee_input = st.text_input("담당자", value=DEFAULT_ASSIGNEE, max_chars=50, key="new_assignee")
+        status = st.selectbox("상태", STATUS_OPTIONS, index=0, key="new_status")
+        due_date = st.date_input("마감일", key="new_due_date")
+        estimated_hours = st.number_input(
+            "예상 소요 시간", min_value=0.5, max_value=100.0, step=0.5, key="new_estimated_hours"
+        )
+        description = st.text_area("업무 설명", max_chars=1000, placeholder="업무의 목적·범위·완료 기준을 입력하세요.", key="new_description")
+        predecessor_text = st.text_input("선행 업무 ID", placeholder="쉼표로 구분, 예: 1, 3", key="new_predecessor_ids")
+        requires_confirmation = bool(natural_parse and natural_parse["needs_confirmation"])
+        confirmed_natural_result = True
+        if requires_confirmation:
+            confirmed_natural_result = st.checkbox("경고를 확인했고, 수정한 등록 정보를 저장합니다.")
         submitted = st.form_submit_button("업무 저장")
 
     if submitted:
         assignee = assignee_choice if assignee_choice != "직접 입력" else assignee_input
         try:
+            if not confirmed_natural_result:
+                raise ValueError("추출 경고를 확인하고 등록 정보를 수정한 뒤 확인란을 선택하세요.")
             created = add_task(
                 DATA_PATH,
                 task_name,
@@ -101,14 +161,17 @@ with st.sidebar:
                 assignee=assignee,
                 status=status,
                 description=description,
+                predecessor_ids=parse_predecessor_text(predecessor_text),
             )
         except (TypeError, ValueError) as error:
             st.error(f"저장하지 못했습니다: {error}")
         else:
             st.session_state["importance_feedback"] = {
                 "importance": created["importance"],
+                "impact_level": created["impact_level"],
                 "reason": created["importance_reason"],
             }
+            st.session_state.pop("natural_parse_result", None)
             st.rerun()
 
 all_tasks = load_tasks(DATA_PATH)
