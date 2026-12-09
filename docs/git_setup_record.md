@@ -2,11 +2,11 @@
 
 - 기록 시각: 2026-12-09T14:06:07+09:00
 - 작업 범위: 기말 프로젝트 2단계의 Git 초기화 및 공개 준비 파일 구성
-- 상태: **MIT License 적용 승인 후, 최초 커밋·원격 저장소 생성·업로드 실행 전**
+- 상태: **Private GitHub 저장소 연동 및 final-development 브랜치 생성 완료**
 
 ## 보존 검증
 
-- 중간고사 스냅샷: `/home/yeondoo/TaskPilot-midterm-backup-20261209-105042/TaskPilot_midterm_snapshot.tar.gz`
+- 중간고사 스냅샷: `TaskPilot-midterm-backup-20261209-105042/TaskPilot_midterm_snapshot.tar.gz` (로컬 보관)
 - 아카이브 무결성 검사: 통과
 - 아카이브 SHA-256: `7252ccc108a41ea1bece4d78d20eb6c39ecbdd500aa96c5745ba5cf7c522302`
 - 아카이브에 `TaskPilot/data/tasks.csv`, `TaskPilot/data/projects.csv` 포함 확인
@@ -15,9 +15,9 @@
 
 - 로컬 Git 저장소 초기화 완료
 - 기본 브랜치: `main`
-- 원격 저장소: 아직 없음
-- GitHub `yeondoo-star/TaskPilot`: 생성 전 확인
-- Git 작성자 이름·이메일: 미설정으로 확인되어, 임의 설정하지 않음
+- 원격 저장소: `origin` (Private GitHub 저장소)
+- GitHub `yeondoo-star/TaskPilot`: Private 저장소로 생성 후 `origin` 연결
+- Git 작성자 설정: 프로젝트 로컬 `.git/config`에만 적용
 
 ## 데이터 공개 정책
 
@@ -40,7 +40,7 @@
 - 기존 자동 테스트: `22 passed in 0.82s`
 - 신규 합성 데이터 초기화 테스트 포함 전체: `23 passed in 1.08s`
 - Python 문법 검사: `app.py`, `taskpilot/*.py`, `scripts/init_sample_data.py` 통과
-- 커밋 후보 21개 파일 보안 검사: API 키·토큰·비밀번호·개인키·이메일·전화번호 패턴 미발견
+- 최종 커밋 후보 23개 파일 보안 검사: API 키·토큰·비밀번호·개인키·이메일·전화번호 패턴 미발견
 
 ## 승인된 실행 항목
 
@@ -50,3 +50,13 @@
 - 비공개 GitHub 저장소 `yeondoo-star/TaskPilot` 생성 및 업로드
 - 중간고사 보존 태그 `v2.1` 생성
 - `final-development` 브랜치 생성
+
+## 실행 결과
+
+- 실행 완료 시각: 2026-12-09T14:34:58+09:00
+- 최초 커밋: `d7cc320749b626ac7bf3ec8ec1c2223c6c9897ea`
+- 중간고사 보존 태그: 주석 태그 `v2.1` (최초 커밋 참조)
+- 원격 저장소: `origin`으로 Private GitHub 저장소 연결
+- 업로드 완료: `main` 브랜치와 `v2.1` 태그
+- 개발 브랜치: `final-development`를 `v2.1`과 동일한 최초 커밋에서 생성·원격 반영
+- 실행 범위 제외: Public 전환, Streamlit 배포, 기말 고도화 기능 개발

@@ -43,8 +43,6 @@ python3 -m venv .venv
 ./.venv/bin/python -m pip install -r requirements.txt
 ```
 
-> GitHub 저장소가 생성·업로드되기 전에는 위 URL을 사용할 수 없습니다.
-
 ### 2. 합성 샘플 데이터 초기화
 
 실제 런타임 CSV는 Git에서 제외합니다. 최초 실행 전, 추적되는 합성 샘플을 로컬 런타임 데이터로 복사합니다.
