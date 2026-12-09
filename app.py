@@ -14,6 +14,7 @@ from taskpilot.analytics import (
 )
 from taskpilot.core import (
     explain_smart_recommendation,
+    smart_excluded_tasks,
     smart_rank_tasks,
 )
 from taskpilot.importance import evaluate_importance
@@ -155,11 +156,16 @@ with dashboard_tab:
 
     st.divider()
     top_left, top_right = st.columns((1.25, 1))
-    smart_ranked_dashboard = smart_rank_tasks(dashboard_tasks)
+    smart_ranked_dashboard = smart_rank_tasks(
+        dashboard_tasks, reference_tasks=all_tasks
+    )
+    smart_excluded_dashboard = smart_excluded_tasks(
+        dashboard_tasks, reference_tasks=all_tasks
+    )
     with top_left:
         st.header("오늘의 업무 TOP 3")
         if smart_ranked_dashboard.empty:
-            st.success("선택한 조건의 모든 업무를 완료했습니다!")
+            st.info("선택한 조건에서 지금 추천 가능한 업무가 없습니다.")
         else:
             for index, task in smart_ranked_dashboard.head(3).iterrows():
                 overdue = task["due_date"].date() < date.today()
@@ -176,11 +182,13 @@ with dashboard_tab:
     with top_right:
         st.header("스마트 추천 점수 기준")
         st.markdown(
-            "- **추천 점수 = 자동/보정 중요도×2 + 마감 임박 점수 + 마감 초과 가중치 + 실행 가능성 + 상태 점수**\n"
+            "- **추천 점수 = 자동/보정 중요도×2 + 마감 임박 점수 + 마감 초과 가중치 + 실행 가능성 + 상태 점수 + 영향도 보정**\n"
             "- 중요도: 업무명·설명 기반 규칙 평가 1~5점(사용자 보정 가능) · 마감일·예상 소요시간은 중요도 산정에 포함하지 않음\n"
             "- 마감 임박: 당일/경과 5점, 1~2일 4점, 3~7일 3점, 8~14일 2점, 15일 이상 1점\n"
             "- 마감 초과: +5점 · 실행 가능성: 2시간 이하 +2점, 4시간 이하 +1점, 8시간 초과 -1점\n"
-            "- 상태 점수: 진행 중 +2점, 검토 중 +1점, 대기 +0점 · 완료 업무는 추천에서 제외\n"
+            "- 상태 점수: 진행 중 +2점, 검토 중 +1점, 대기 +0점\n"
+            "- 영향도: 고객/서비스 영향의 중요도 1~3 업무에만 +1점으로 동점 보정합니다. 이미 높은 중요도에는 추가점이 없어 중복 가중을 막고, 미확인 영향도는 불이익이 없습니다.\n"
+            "- 완료 업무와 선행 업무가 미완료인 업무는 추천에서 제외합니다.\n"
             "- 동점이면 마감일, 그다음 업무 ID가 빠른 순으로 고정 정렬합니다."
         )
 
@@ -197,6 +205,15 @@ with dashboard_tab:
                 f"추천 이유: {explain_smart_recommendation(task)}"
             )
             st.divider()
+
+    st.header("추천 제외 업무")
+    if smart_excluded_dashboard.empty:
+        st.caption("현재 제외된 업무가 없습니다.")
+    else:
+        for _, task in smart_excluded_dashboard.iterrows():
+            st.caption(
+                f"{task['task_name']} · 제외 사유: {task['exclusion_reason']}"
+            )
 
     st.header("프로젝트별 현황")
     project_stats = project_progress(dashboard_tasks, date.today())
