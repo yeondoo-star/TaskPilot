@@ -1,0 +1,452 @@
+from __future__ import annotations
+
+from datetime import date, timedelta
+from pathlib import Path
+
+import pandas as pd
+import streamlit as st
+
+from taskpilot.analytics import (
+    assignee_workload,
+    dashboard_summary,
+    deadline_buckets,
+    project_progress,
+)
+from taskpilot.core import (
+    explain_smart_recommendation,
+    smart_rank_tasks,
+)
+from taskpilot.importance import evaluate_importance
+from taskpilot.reports import (
+    build_weekly_report_markdown,
+    weekly_report_data,
+    weekly_summary_csv,
+)
+from taskpilot.storage import (
+    ACTIVE_STATUS,
+    COMPLETED_STATUS,
+    DEFAULT_ASSIGNEE,
+    DEFAULT_PROJECT,
+    VALID_STATUSES,
+    add_task,
+    create_project,
+    delete_task,
+    filter_tasks,
+    list_assignees,
+    list_project_names,
+    load_projects,
+    load_tasks,
+    update_task,
+)
+
+DATA_PATH = Path(__file__).parent / "data" / "tasks.csv"
+PROJECTS_PATH = Path(__file__).parent / "data" / "projects.csv"
+STATUS_OPTIONS = ["대기", ACTIVE_STATUS, "검토 중", COMPLETED_STATUS]
+
+st.set_page_config(page_title="TaskPilot v2.1", page_icon="✅", layout="wide")
+st.title("TaskPilot v2.1")
+st.caption("프로젝트·담당자·상태·규칙 기반 자동 중요도 평가를 지원하는 로컬 업무 관리 MVP · 합성 데이터만 사용")
+
+all_tasks = load_tasks(DATA_PATH)
+project_names = [DEFAULT_PROJECT] + [
+    name for name in list_project_names(PROJECTS_PATH, all_tasks) if name != DEFAULT_PROJECT
+]
+assignee_names = list_assignees(all_tasks)
+
+with st.sidebar:
+    st.header("프로젝트 등록")
+    with st.form("create_project_form", clear_on_submit=True):
+        new_project = st.text_input("프로젝트명", max_chars=80, placeholder="예: 데이터 플랫폼")
+        project_submitted = st.form_submit_button("프로젝트 등록")
+    if project_submitted:
+        try:
+            create_project(PROJECTS_PATH, new_project)
+        except ValueError as error:
+            st.error(f"등록하지 못했습니다: {error}")
+        else:
+            st.success("프로젝트를 등록했습니다.")
+            st.rerun()
+
+    st.divider()
+    st.header("업무 등록")
+    st.caption("중요도는 업무명과 설명을 바탕으로 규칙 기반으로 자동 산정됩니다. 마감일과 예상 소요시간은 중요도에 반영하지 않습니다.")
+    importance_feedback = st.session_state.pop("importance_feedback", None)
+    if importance_feedback:
+        st.success(f"업무를 CSV에 저장했습니다. 자동 산정 중요도: {importance_feedback['importance']}/5")
+        st.caption(f"판단 근거: {importance_feedback['reason']}")
+    with st.form("add_task_form", clear_on_submit=True):
+        task_name = st.text_input("업무명", max_chars=100, placeholder="예: 주간 보고서 작성")
+        project = st.selectbox("프로젝트", project_names)
+        assignee_choice = st.selectbox("기존 담당자 선택", ["직접 입력"] + assignee_names)
+        assignee_input = st.text_input("담당자", value=DEFAULT_ASSIGNEE, max_chars=50)
+        status = st.selectbox("상태", STATUS_OPTIONS, index=0)
+        due_date = st.date_input("마감일", value=date.today())
+        estimated_hours = st.number_input(
+            "예상 소요 시간", min_value=0.5, max_value=100.0, value=1.0, step=0.5
+        )
+        description = st.text_area("업무 설명", max_chars=1000, placeholder="업무의 목적·범위·완료 기준을 입력하세요.")
+        submitted = st.form_submit_button("업무 저장")
+
+    if submitted:
+        assignee = assignee_choice if assignee_choice != "직접 입력" else assignee_input
+        try:
+            created = add_task(
+                DATA_PATH,
+                task_name,
+                due_date,
+                estimated_hours=estimated_hours,
+                project=project,
+                assignee=assignee,
+                status=status,
+                description=description,
+            )
+        except (TypeError, ValueError) as error:
+            st.error(f"저장하지 못했습니다: {error}")
+        else:
+            st.session_state["importance_feedback"] = {
+                "importance": created["importance"],
+                "reason": created["importance_reason"],
+            }
+            st.rerun()
+
+all_tasks = load_tasks(DATA_PATH)
+total_count = len(all_tasks)
+completed_count = int((all_tasks["status"] == COMPLETED_STATUS).sum()) if not all_tasks.empty else 0
+active_count = total_count - completed_count
+
+metric_all, metric_active, metric_completed = st.columns(3)
+metric_all.metric("전체 업무", total_count)
+metric_active.metric("진행 업무", active_count)
+metric_completed.metric("완료 업무", completed_count)
+
+dashboard_tab, tasks_tab, projects_tab, reports_tab = st.tabs(
+    ["대시보드", "업무 목록", "프로젝트", "주간 보고서"]
+)
+
+with dashboard_tab:
+    st.header("업무 현황 대시보드")
+    dashboard_filter_left, dashboard_filter_right = st.columns(2)
+    with dashboard_filter_left:
+        dashboard_project = st.selectbox("대시보드 프로젝트 필터", ["전체"] + project_names)
+    with dashboard_filter_right:
+        dashboard_assignee = st.selectbox(
+            "대시보드 담당자 필터", ["전체", DEFAULT_ASSIGNEE] + assignee_names
+        )
+
+    dashboard_tasks = filter_tasks(
+        all_tasks, project=dashboard_project, assignee=dashboard_assignee
+    )
+    summary = dashboard_summary(dashboard_tasks, date.today())
+
+    metric_row_one = st.columns(4)
+    metric_row_one[0].metric("전체 업무", summary["total"])
+    metric_row_one[1].metric("대기", summary["waiting"])
+    metric_row_one[2].metric("진행 중", summary["in_progress"])
+    metric_row_one[3].metric("검토 중", summary["in_review"])
+    metric_row_two = st.columns(3)
+    metric_row_two[0].metric("완료", summary["completed"])
+    metric_row_two[1].metric("마감 초과", summary["overdue"])
+    metric_row_two[2].metric("완료율", f"{summary['completion_rate']:.1f}%")
+
+    if dashboard_tasks.empty:
+        st.info("선택한 대시보드 조건에 맞는 업무가 없습니다.")
+    else:
+        st.caption("완료율 = 완료 업무 수 / 전체 업무 수 × 100")
+
+    st.divider()
+    top_left, top_right = st.columns((1.25, 1))
+    smart_ranked_dashboard = smart_rank_tasks(dashboard_tasks)
+    with top_left:
+        st.header("오늘의 업무 TOP 3")
+        if smart_ranked_dashboard.empty:
+            st.success("선택한 조건의 모든 업무를 완료했습니다!")
+        else:
+            for index, task in smart_ranked_dashboard.head(3).iterrows():
+                overdue = task["due_date"].date() < date.today()
+                title = f"{index + 1}. {task['task_name']} · 추천 {int(task['smart_score'])}점"
+                if overdue:
+                    st.error(f"⚠️ 마감 초과 — {title}")
+                else:
+                    st.subheader(title)
+                st.caption(
+                    f"[{task['project']}] 담당: {task['assignee']} · 상태: {task['status']} · "
+                    f"마감 {task['due_date'].date().isoformat()} · {explain_smart_recommendation(task)}"
+                )
+
+    with top_right:
+        st.header("스마트 추천 점수 기준")
+        st.markdown(
+            "- **추천 점수 = 자동/보정 중요도×2 + 마감 임박 점수 + 마감 초과 가중치 + 실행 가능성 + 상태 점수**\n"
+            "- 중요도: 업무명·설명 기반 규칙 평가 1~5점(사용자 보정 가능) · 마감일·예상 소요시간은 중요도 산정에 포함하지 않음\n"
+            "- 마감 임박: 당일/경과 5점, 1~2일 4점, 3~7일 3점, 8~14일 2점, 15일 이상 1점\n"
+            "- 마감 초과: +5점 · 실행 가능성: 2시간 이하 +2점, 4시간 이하 +1점, 8시간 초과 -1점\n"
+            "- 상태 점수: 진행 중 +2점, 검토 중 +1점, 대기 +0점 · 완료 업무는 추천에서 제외\n"
+            "- 동점이면 마감일, 그다음 업무 ID가 빠른 순으로 고정 정렬합니다."
+        )
+
+    st.header("우선순위 자동 추천")
+    if smart_ranked_dashboard.empty:
+        st.info("추천할 미완료 업무가 없습니다.")
+    else:
+        for _, task in smart_ranked_dashboard.iterrows():
+            overdue_label = " · ⚠️ 마감 초과" if task["due_date"].date() < date.today() else ""
+            st.markdown(f"**{task['task_name']}** — 추천 {int(task['smart_score'])}점{overdue_label}")
+            st.caption(
+                f"프로젝트: {task['project']} · 담당: {task['assignee']} · 상태: {task['status']} · "
+                f"마감: {task['due_date'].date().isoformat()} · 예상: {task['estimated_hours']}시간 · "
+                f"추천 이유: {explain_smart_recommendation(task)}"
+            )
+            st.divider()
+
+    st.header("프로젝트별 현황")
+    project_stats = project_progress(dashboard_tasks, date.today())
+    if project_stats.empty:
+        st.info("표시할 프로젝트 업무가 없습니다.")
+    else:
+        st.bar_chart(project_stats.set_index("project")["progress_rate"], height=250)
+        st.dataframe(project_stats, width="stretch", hide_index=True)
+
+    st.header("담당자별 업무 부하")
+    workload = assignee_workload(dashboard_tasks)
+    if workload.empty:
+        st.info("표시할 담당자 업무가 없습니다.")
+    else:
+        busiest = workload.iloc[0]
+        if busiest["incomplete_hours"] > 0:
+            st.warning(
+                f"업무량 참고: **{busiest['assignee']}** 담당자의 미완료 예상 소요시간이 "
+                f"{busiest['incomplete_hours']:.1f}시간으로 가장 많습니다. "
+                "이는 등록된 예상 소요시간 기준이며 성과 평가는 아닙니다."
+            )
+        st.bar_chart(workload.set_index("assignee")["incomplete_hours"], height=250)
+        st.dataframe(workload, width="stretch", hide_index=True)
+        st.caption("미완료 업무량 = 완료 상태가 아닌 업무의 예상 소요시간 합계")
+
+    st.header("마감 관리")
+    deadlines = deadline_buckets(dashboard_tasks, date.today())
+    today_column, soon_column, overdue_column = st.columns(3)
+    for column, heading, bucket_name in (
+        (today_column, "오늘 마감", "today"),
+        (soon_column, "향후 3일 이내", "within_three_days"),
+        (overdue_column, "마감 초과", "overdue"),
+    ):
+        with column:
+            st.subheader(f"{heading} ({len(deadlines[bucket_name])})")
+            if deadlines[bucket_name].empty:
+                st.caption("해당 업무 없음")
+            else:
+                for _, task in deadlines[bucket_name].iterrows():
+                    label = f"{task['task_name']} · {task['due_date'].isoformat()} · {task['assignee']}"
+                    if bucket_name == "overdue":
+                        st.error(f"⚠️ {label}")
+                    else:
+                        st.write(label)
+    st.caption("마감 초과 업무는 마감일이 오늘보다 이전이고 완료 상태가 아닌 업무입니다.")
+
+with tasks_tab:
+    st.header("업무 목록")
+    filter_left, filter_middle, filter_right, filter_status = st.columns(4)
+    with filter_left:
+        query = st.text_input("업무 검색", placeholder="업무명 또는 설명 검색")
+    with filter_middle:
+        selected_project = st.selectbox("프로젝트 필터", ["전체"] + project_names)
+    with filter_right:
+        selected_assignee = st.selectbox("담당자 필터", ["전체", DEFAULT_ASSIGNEE] + assignee_names)
+    with filter_status:
+        selected_status = st.selectbox("상태 필터", ["전체"] + STATUS_OPTIONS)
+
+    visible_tasks = filter_tasks(
+        all_tasks,
+        query=query,
+        project=selected_project,
+        assignee=selected_assignee,
+        status=selected_status,
+    )
+    st.caption(f"마감일 빠른 순으로 {len(visible_tasks)}건을 표시합니다.")
+
+    if visible_tasks.empty:
+        st.info("선택한 조건에 맞는 업무가 없습니다.")
+    else:
+        for _, task in visible_tasks.iterrows():
+            task_id = int(task["id"])
+            due = pd.to_datetime(task["due_date"]).date()
+            is_completed = task["status"] == COMPLETED_STATUS
+            overdue = not is_completed and due < date.today()
+            overdue_text = " · ⚠️ 마감 초과" if overdue else ""
+            with st.expander(
+                f"[{task['status']}] [{task['project']}] {task['task_name']} · 담당 {task['assignee']}{overdue_text}"
+            ):
+                importance_source = task.get("importance_source", "기존 값")
+                auto_importance = task.get("auto_importance", "")
+                st.write(
+                    f"마감일: {due.isoformat()} · 중요도: {int(task['importance'])}/5 ({importance_source}) · "
+                    f"예상: {task['estimated_hours']}시간"
+                )
+                if importance_source == "자동 평가":
+                    st.caption(
+                        f"자동 산정 중요도 {auto_importance}/5 · 판단 근거: {task.get('importance_reason', '판단 근거가 부족합니다.') }"
+                    )
+                elif importance_source == "사용자 보정":
+                    st.caption(
+                        f"자동 산정 {auto_importance}/5에서 사용자 보정 · 판단 근거: {task.get('importance_reason', '')}"
+                    )
+                else:
+                    st.caption("기존 업무의 중요도 값입니다. 자동 평가는 신규 업무부터 적용됩니다.")
+                st.write(f"설명: {task['description'] or '등록된 설명이 없습니다.'}")
+
+                st.subheader("업무 수정")
+                current_project_index = project_names.index(task["project"]) if task["project"] in project_names else 0
+                current_status_index = STATUS_OPTIONS.index(task["status"])
+                edit_assignee_options = ["직접 입력"] + assignee_names
+                with st.form(f"edit_task_{task_id}"):
+                    edit_name = st.text_input("업무명", value=task["task_name"], key=f"name_{task_id}")
+                    edit_project = st.selectbox(
+                        "프로젝트", project_names, index=current_project_index, key=f"project_{task_id}"
+                    )
+                    edit_assignee_choice = st.selectbox(
+                        "기존 담당자 선택", edit_assignee_options, key=f"assignee_choice_{task_id}"
+                    )
+                    edit_assignee_input = st.text_input(
+                        "담당자", value=task["assignee"], max_chars=50, key=f"assignee_{task_id}"
+                    )
+                    edit_status = st.selectbox(
+                        "상태", STATUS_OPTIONS, index=current_status_index, key=f"status_{task_id}"
+                    )
+                    edit_due = st.date_input("마감일", value=due, key=f"due_{task_id}")
+                    edit_description = st.text_area(
+                        "업무 설명", value=task["description"], max_chars=1000, key=f"description_{task_id}"
+                    )
+                    edit_use_override = st.checkbox(
+                        "자동 산정 중요도를 직접 보정",
+                        value=importance_source == "사용자 보정",
+                        key=f"use_override_{task_id}",
+                    )
+                    edit_override = None
+                    if edit_use_override:
+                        edit_override = st.slider(
+                            "보정 중요도", 1, 5, int(task["importance"]), key=f"importance_{task_id}"
+                        )
+                    else:
+                        assessment = evaluate_importance(edit_name, edit_description)
+                        st.caption(
+                            f"저장 시 자동 산정 예정: {assessment['importance']}/5 · {assessment['reason']}"
+                        )
+                    edit_hours = st.number_input(
+                        "예상 소요 시간",
+                        min_value=0.5,
+                        max_value=100.0,
+                        value=float(task["estimated_hours"]),
+                        step=0.5,
+                        key=f"hours_{task_id}",
+                    )
+                    edit_submitted = st.form_submit_button("수정 저장")
+                if edit_submitted:
+                    edit_assignee = (
+                        edit_assignee_choice
+                        if edit_assignee_choice != "직접 입력"
+                        else edit_assignee_input
+                    )
+                    try:
+                        update_task(
+                            DATA_PATH,
+                            task_id,
+                            edit_name,
+                            edit_due,
+                            edit_override if edit_use_override else None,
+                            edit_hours,
+                            project=edit_project,
+                            assignee=edit_assignee,
+                            status=edit_status,
+                            description=edit_description,
+                            importance_override=edit_override if edit_use_override else None,
+                        )
+                    except (TypeError, ValueError) as error:
+                        st.error(f"수정하지 못했습니다: {error}")
+                    else:
+                        st.success("수정 내용을 CSV에 저장했습니다.")
+                        st.rerun()
+
+                st.subheader("업무 삭제")
+                confirmed = st.checkbox(
+                    "이 업무를 삭제하는 것을 확인했습니다.", key=f"confirm_delete_{task_id}"
+                )
+                if st.button("업무 삭제", key=f"delete_{task_id}", disabled=not confirmed):
+                    try:
+                        delete_task(DATA_PATH, task_id)
+                    except ValueError as error:
+                        st.error(str(error))
+                    else:
+                        st.success("업무를 삭제했습니다.")
+                        st.rerun()
+
+with projects_tab:
+    st.header("프로젝트별 업무 현황")
+    project_catalog = load_projects(PROJECTS_PATH)
+    if project_catalog.empty:
+        st.info("사이드바에서 프로젝트를 등록하면 목록에 표시됩니다.")
+    else:
+        st.dataframe(project_catalog, width="stretch", hide_index=True)
+
+    selected_summary_project = st.selectbox("프로젝트별 업무 조회", project_names, key="project_summary")
+    project_tasks = filter_tasks(all_tasks, project=selected_summary_project)
+    summary_total = len(project_tasks)
+    summary_completed = int((project_tasks["status"] == COMPLETED_STATUS).sum()) if not project_tasks.empty else 0
+    p_total, p_active, p_completed = st.columns(3)
+    p_total.metric("전체", summary_total)
+    p_active.metric("진행 중", summary_total - summary_completed)
+    p_completed.metric("완료", summary_completed)
+    if project_tasks.empty:
+        st.info("이 프로젝트에 등록된 업무가 없습니다.")
+    else:
+        st.dataframe(
+            project_tasks[
+                ["task_name", "assignee", "status", "due_date", "importance", "estimated_hours", "description"]
+            ],
+            width="stretch",
+            hide_index=True,
+        )
+
+with reports_tab:
+    st.header("주간 업무 보고서")
+    default_report_start = date.today() - timedelta(days=date.today().weekday())
+    report_start = st.date_input("보고 기간 시작일", value=default_report_start)
+    report = weekly_report_data(all_tasks, report_start)
+    report_markdown = build_weekly_report_markdown(all_tasks, report_start)
+    report_csv = weekly_summary_csv(all_tasks, report_start)
+
+    st.caption(
+        f"보고 기간: {report['period_start'].isoformat()} ~ {report['period_end'].isoformat()} · "
+        "완료일이 없는 기존 완료 업무는 ‘완료일 미확인’으로 구분합니다."
+    )
+    st.subheader("보고서 미리보기")
+    st.markdown(report_markdown)
+
+    download_left, download_right = st.columns(2)
+    with download_left:
+        st.download_button(
+            "Markdown 보고서 다운로드",
+            data=report_markdown.encode("utf-8"),
+            file_name=(
+                f"taskpilot_weekly_report_{report['period_start'].isoformat()}_to_"
+                f"{report['period_end'].isoformat()}.md"
+            ),
+            mime="text/markdown",
+        )
+    with download_right:
+        st.download_button(
+            "CSV 요약 다운로드",
+            data=report_csv.to_csv(index=False).encode("utf-8-sig"),
+            file_name=(
+                f"taskpilot_weekly_summary_{report['period_start'].isoformat()}_to_"
+                f"{report['period_end'].isoformat()}.csv"
+            ),
+            mime="text/csv",
+        )
+
+    with st.expander("보고서 근거 데이터"):
+        st.write("해당 주 완료 업무")
+        st.dataframe(report["completed_this_week"], width="stretch", hide_index=True)
+        st.write("완료일 미확인 업무")
+        st.dataframe(report["completed_at_unknown"], width="stretch", hide_index=True)
+        st.write("지연 업무")
+        st.dataframe(report["overdue"], width="stretch", hide_index=True)

@@ -1,0 +1,25 @@
+# Python and test artifacts
+.venv/
+venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+*.egg-info/
+
+# Secrets and local environment configuration
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+
+# Runtime data: created locally from tracked synthetic samples
+/data/tasks.csv
+/data/projects.csv
+
+# Local backups, logs, and editor/OS files
+/backups/
+*.log
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
