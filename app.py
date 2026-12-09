@@ -18,6 +18,7 @@ from taskpilot.core import (
     smart_rank_tasks,
 )
 from taskpilot.importance import evaluate_importance
+from taskpilot.planning import generate_daily_plan, kst_today
 from taskpilot.reports import (
     build_weekly_report_markdown,
     weekly_report_data,
@@ -120,8 +121,8 @@ metric_all.metric("전체 업무", total_count)
 metric_active.metric("진행 업무", active_count)
 metric_completed.metric("완료 업무", completed_count)
 
-dashboard_tab, tasks_tab, projects_tab, reports_tab = st.tabs(
-    ["대시보드", "업무 목록", "프로젝트", "주간 보고서"]
+dashboard_tab, plan_tab, tasks_tab, projects_tab, reports_tab = st.tabs(
+    ["대시보드", "오늘 계획", "업무 목록", "프로젝트", "주간 보고서"]
 )
 
 with dashboard_tab:
@@ -259,6 +260,73 @@ with dashboard_tab:
                     else:
                         st.write(label)
     st.caption("마감 초과 업무는 마감일이 오늘보다 이전이고 완료 상태가 아닌 업무입니다.")
+
+with plan_tab:
+    st.header("오늘의 업무 계획")
+    plan_date = kst_today()
+    st.caption(
+        f"계획 기준일: {plan_date.isoformat()} (KST) · "
+        "스마트 추천 순서대로 남은 시간 안에 수행 가능한 업무를 순차 선택합니다."
+    )
+    plan_left, plan_right = st.columns((1, 3))
+    with plan_left:
+        available_hours = st.number_input(
+            "오늘 사용 가능한 업무 시간",
+            min_value=0.5,
+            max_value=16.0,
+            value=8.0,
+            step=0.5,
+            help="0.5~16시간 범위에서 0.5시간 단위로 입력합니다.",
+        )
+        generate_plan = st.button("오늘 계획 생성", type="primary")
+    with plan_right:
+        st.info(
+            "업무 계획을 생성해도 업무 상태와 CSV 데이터는 변경되지 않습니다. "
+            "가용 시간을 변경한 뒤 버튼을 다시 누르면 계획을 새로 계산합니다."
+        )
+
+    if generate_plan:
+        st.session_state["daily_plan"] = generate_daily_plan(
+            all_tasks,
+            available_hours,
+            reference_tasks=all_tasks,
+        )
+
+    daily_plan = st.session_state.get("daily_plan")
+    if daily_plan is None:
+        st.caption("가용 시간을 입력하고 ‘오늘 계획 생성’을 누르면 계획을 표시합니다.")
+    else:
+        if float(daily_plan["available_hours"]) != float(available_hours):
+            st.warning("가용 시간이 변경되었습니다. ‘오늘 계획 생성’을 눌러 계획을 다시 계산하세요.")
+        metric_count, metric_total, metric_remaining = st.columns(3)
+        metric_count.metric("계획 업무 수", f"{daily_plan['planned_count']}건")
+        metric_total.metric("전체 예상 소요시간", f"{daily_plan['total_hours']:.1f}시간")
+        metric_remaining.metric("잔여 시간", f"{daily_plan['remaining_hours']:.1f}시간")
+
+        st.subheader("계획에 포함된 업무")
+        planned = daily_plan["planned"]
+        if planned.empty:
+            st.info("입력한 시간 안에 계획할 수 있는 업무가 없습니다.")
+        else:
+            for _, task in planned.iterrows():
+                st.markdown(
+                    f"**{int(task['planned_order'])}. {task['task_name']}** · "
+                    f"[{task['project']}] · 추천 {int(task['smart_score'])}점"
+                )
+                st.caption(
+                    f"예상 {float(task['estimated_hours']):.1f}시간 · "
+                    f"누적 {float(task['cumulative_hours']):.1f}시간 · "
+                    f"계획 후 잔여 {float(task['remaining_hours']):.1f}시간 · "
+                    f"추천 근거: {explain_smart_recommendation(task)}"
+                )
+
+        st.subheader("계획에서 제외된 업무")
+        excluded = daily_plan["excluded"]
+        if excluded.empty:
+            st.caption("제외된 업무가 없습니다.")
+        else:
+            for _, task in excluded.iterrows():
+                st.caption(f"{task['task_name']} · 제외 사유: {task['exclusion_reason']}")
 
 with tasks_tab:
     st.header("업무 목록")
