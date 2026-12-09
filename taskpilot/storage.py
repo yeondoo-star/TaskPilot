@@ -6,6 +6,12 @@ from pathlib import Path
 
 import pandas as pd
 
+from taskpilot.dependencies import (
+    dependent_task_names,
+    serialize_predecessor_ids,
+    stored_predecessor_ids,
+    validate_predecessors,
+)
 from taskpilot.importance import evaluate_importance
 
 LEGACY_COLUMNS = ["id", "task_name", "due_date", "importance", "estimated_hours", "completed"]
@@ -21,6 +27,9 @@ METADATA_COLUMNS = [
     "importance_method",
     "importance_reason",
     "importance_source",
+    "impact_level",
+    "impact_source",
+    "predecessor_ids",
 ]
 COLUMNS = LEGACY_COLUMNS + METADATA_COLUMNS
 PROJECT_COLUMNS = ["project", "created_at"]
@@ -136,6 +145,23 @@ def _normalize_tasks(tasks: pd.DataFrame) -> pd.DataFrame:
         if "importance_source" in normalized.columns
         else "기존 값"
     )
+    normalized["impact_level"] = (
+        normalized["impact_level"].map(lambda value: _normalize_impact_level(value, "미확인"))
+        if "impact_level" in normalized.columns
+        else "미확인"
+    )
+    normalized["impact_source"] = (
+        normalized["impact_source"].map(lambda value: _text_or_default(value, "기존 값"))
+        if "impact_source" in normalized.columns
+        else "기존 값"
+    )
+    normalized["predecessor_ids"] = (
+        normalized["predecessor_ids"].map(
+            lambda value: serialize_predecessor_ids(stored_predecessor_ids(value))
+        )
+        if "predecessor_ids" in normalized.columns
+        else "[]"
+    )
 
     extra_columns = [column for column in normalized.columns if column not in COLUMNS]
     return normalized[COLUMNS + extra_columns]
@@ -204,6 +230,22 @@ def _importance_values(
     )
 
 
+def _normalize_impact_level(value: object, default: str) -> str:
+    """Normalize impact labels while retaining a safe legacy default."""
+    text = _text_or_default(value, default)
+    aliases = {"고객사/서비스": "고객/서비스", "고객 서비스": "고객/서비스"}
+    normalized = aliases.get(text, text)
+    if normalized not in {"개인", "팀", "고객/서비스", "미확인"}:
+        return default
+    return normalized
+
+
+def _automatic_impact_values(task_name: str, description: str) -> tuple[str, str]:
+    """Derive a separately stored impact label from the existing rule assessment."""
+    assessment = evaluate_importance(task_name, description)
+    return _normalize_impact_level(assessment["impact_scope"], "미확인"), "자동 추정"
+
+
 def _validate_status(status: str | None) -> str:
     normalized = _text_or_default(status, DEFAULT_STATUS)
     if normalized not in VALID_STATUSES:
@@ -230,6 +272,7 @@ def add_task(
     status: str | None = None,
     description: str | None = None,
     importance_override: int | None = None,
+    predecessor_ids: object = None,
 ) -> dict:
     """Validate, automatically assess, add, and persist a v2.1 task."""
     name, due_date_text, provided_importance, normalized_hours = _validate_task_fields(
@@ -247,6 +290,8 @@ def add_task(
     now = _now_iso()
     tasks = load_tasks(csv_path)
     next_id = int(tasks["id"].max()) + 1 if not tasks.empty else 1
+    normalized_predecessors = validate_predecessors(tasks, next_id, predecessor_ids)
+    impact_level, impact_source = _automatic_impact_values(name, normalized_description)
     row = {
         "id": next_id,
         "task_name": name,
@@ -265,6 +310,9 @@ def add_task(
         "importance_method": importance_method,
         "importance_reason": importance_reason,
         "importance_source": importance_source,
+        "impact_level": impact_level,
+        "impact_source": impact_source,
+        "predecessor_ids": serialize_predecessor_ids(normalized_predecessors),
     }
     tasks = pd.concat([tasks, pd.DataFrame([row])], ignore_index=True)
     _save_tasks(csv_path, tasks)
@@ -300,6 +348,7 @@ def update_task(
     status: str | None = None,
     description: str | None = None,
     importance_override: int | None = None,
+    predecessor_ids: object = None,
 ) -> None:
     """Update a task and retain either automatic or user-corrected importance."""
     name, due_date_text, provided_importance, normalized_hours = _validate_task_fields(
@@ -320,6 +369,13 @@ def update_task(
         importance_reason,
         importance_source,
     ) = _importance_values(name, normalized_description, provided_importance, importance_override)
+    impact_level, impact_source = _automatic_impact_values(name, normalized_description)
+    existing_predecessors = tasks.loc[match, "predecessor_ids"].iloc[0]
+    normalized_predecessors = validate_predecessors(
+        tasks,
+        task_id,
+        existing_predecessors if predecessor_ids is None else predecessor_ids,
+    )
     tasks.loc[match, ["task_name", "due_date", "importance", "estimated_hours"]] = [
         name,
         due_date_text,
@@ -337,6 +393,11 @@ def update_task(
         importance_method,
         importance_reason,
         importance_source,
+    ]
+    tasks.loc[match, ["impact_level", "impact_source", "predecessor_ids"]] = [
+        impact_level,
+        impact_source,
+        serialize_predecessor_ids(normalized_predecessors),
     ]
     if status is not None:
         normalized_status = _validate_status(status)
@@ -437,7 +498,13 @@ def filter_tasks(
 
 
 def delete_task(csv_path: str | Path, task_id: int) -> None:
-    """Delete an existing task and persist the updated CSV."""
+    """Delete an existing task unless another task directly depends on it."""
     tasks = load_tasks(csv_path)
     match = _task_match(tasks, task_id)
+    dependent_names = dependent_task_names(tasks, task_id)
+    if dependent_names:
+        raise ValueError(
+            "다른 업무가 이 업무를 선행 업무로 참조하고 있어 삭제할 수 없습니다: "
+            + ", ".join(dependent_names)
+        )
     _save_tasks(csv_path, tasks.loc[~match].reset_index(drop=True))
