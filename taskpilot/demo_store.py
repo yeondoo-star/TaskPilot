@@ -23,15 +23,18 @@ def resolve_runtime_mode(environ: dict[str, str] | None = None) -> str:
     public = str(values.get("TASKPILOT_PUBLIC_DEPLOYMENT", "")).strip().lower()
     if public in {"1", "true", "yes"}:
         return "demo"
-    requested = str(values.get("TASKPILOT_MODE", "local")).strip().lower()
-    return "demo" if requested == "demo" else "local"
+    requested = str(values.get("TASKPILOT_MODE", "demo")).strip().lower()
+    local_allowed = str(values.get("TASKPILOT_ALLOW_LOCAL_STORAGE", "")).strip().lower()
+    if requested == "local" and local_allowed in {"1", "true", "yes"}:
+        return "local"
+    return "demo"
 
 
 def _sample_frames(today: date) -> tuple[pd.DataFrame, pd.DataFrame]:
     tasks = pd.read_csv(SAMPLE_TASKS_PATH, keep_default_na=False)
     offsets = pd.to_numeric(tasks.pop("due_offset_days"), errors="raise")
     tasks["due_date"] = [(today + timedelta(days=int(offset))).isoformat() for offset in offsets]
-    now = f"{today.isoformat()}T09:00:00+09:00"
+    now = f"{today.isoformat()}T09:00:00"
     for column in ("created_at", "updated_at"):
         tasks[column] = now
     tasks.loc[tasks["status"] == "완료", "completed_at"] = now

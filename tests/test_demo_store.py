@@ -21,6 +21,9 @@ def test_public_deployment_forces_demo_for_missing_or_invalid_mode_setting():
     assert resolve_runtime_mode({"TASKPILOT_PUBLIC_DEPLOYMENT": "1"}) == "demo"
     assert resolve_runtime_mode({"TASKPILOT_PUBLIC_DEPLOYMENT": "true", "TASKPILOT_MODE": "local"}) == "demo"
     assert resolve_runtime_mode({"TASKPILOT_PUBLIC_DEPLOYMENT": "true", "TASKPILOT_MODE": "unknown"}) == "demo"
+    assert resolve_runtime_mode({}) == "demo"
+    assert resolve_runtime_mode({"TASKPILOT_MODE": "local"}) == "demo"
+    assert resolve_runtime_mode({"TASKPILOT_MODE": "local", "TASKPILOT_ALLOW_LOCAL_STORAGE": "true"}) == "local"
 
 
 def test_two_demo_sessions_are_isolated_and_reset_affects_only_current_session():

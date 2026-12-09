@@ -67,7 +67,7 @@ python3 -m venv .venv
 로컬 CSV 모드는 기존과 같이 실행합니다.
 
 ```bash
-TASKPILOT_MODE=local ./.venv/bin/streamlit run app.py --server.address 127.0.0.1 --server.port 8501 --server.headless true
+TASKPILOT_MODE=local TASKPILOT_ALLOW_LOCAL_STORAGE=true ./.venv/bin/streamlit run app.py --server.address 127.0.0.1 --server.port 8501 --server.headless true
 ```
 
 공개 배포는 서버 환경변수 `TASKPILOT_PUBLIC_DEPLOYMENT=true`를 반드시 설정합니다. 이 값이 있으면 `TASKPILOT_MODE=local` 또는 잘못된 모드 값이어도 세션 기반 데모 모드로 강제됩니다.
