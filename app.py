@@ -18,6 +18,7 @@ from taskpilot.core import (
     smart_rank_tasks,
 )
 from taskpilot.importance import evaluate_importance
+from taskpilot.demo_store import DemoSessionStore, resolve_runtime_mode
 from taskpilot.nlp import kst_today as nlp_kst_today
 from taskpilot.nlp import parse_natural_task
 from taskpilot.planning import generate_daily_plan, kst_today
@@ -46,6 +47,18 @@ from taskpilot.storage import (
 DATA_PATH = Path(__file__).parent / "data" / "tasks.csv"
 PROJECTS_PATH = Path(__file__).parent / "data" / "projects.csv"
 STATUS_OPTIONS = ["대기", ACTIVE_STATUS, "검토 중", COMPLETED_STATUS]
+RUNTIME_MODE = resolve_runtime_mode()
+DEMO_MODE = RUNTIME_MODE == "demo"
+
+if DEMO_MODE:
+    _demo_store = DemoSessionStore(st.session_state)
+    def load_tasks(_path): return _demo_store.load_tasks()
+    def load_projects(_path): return _demo_store.load_projects()
+    def list_project_names(_path, tasks): return _demo_store.project_names(tasks)
+    def create_project(_path, project): return _demo_store.create_project(project)
+    def add_task(_path, *args, **kwargs): return _demo_store.add_task(*args, **kwargs)
+    def update_task(_path, *args, **kwargs): return _demo_store.update_task(*args, **kwargs)
+    def delete_task(_path, task_id): return _demo_store.delete_task(task_id)
 
 
 def parse_predecessor_text(value: str) -> list[int]:
@@ -61,6 +74,16 @@ def parse_predecessor_text(value: str) -> list[int]:
 st.set_page_config(page_title="TaskPilot v2.1", page_icon="✅", layout="wide")
 st.title("TaskPilot v2.1")
 st.caption("프로젝트·담당자·상태·규칙 기반 자동 중요도 평가를 지원하는 로컬 업무 관리 MVP · 합성 데이터만 사용")
+
+if DEMO_MODE:
+    with st.sidebar:
+        st.info("공개 체험용 데모입니다. 모든 데이터는 가상 합성 데이터이며 현재 세션에만 유지됩니다. 세션 종료·앱 재시작 시 사라질 수 있으므로 실제 회사·고객 정보나 개인정보를 입력하지 마세요.")
+        reset_confirmed = st.checkbox("현재 세션의 데모 데이터를 초기화하는 것을 확인했습니다.", key="demo_reset_confirm")
+        if st.button("데모 데이터 초기화", disabled=not reset_confirmed):
+            _demo_store.reset()
+            for key in ("daily_plan", "natural_parse_result", "importance_feedback"):
+                st.session_state.pop(key, None)
+            st.rerun()
 
 all_tasks = load_tasks(DATA_PATH)
 project_names = [DEFAULT_PROJECT] + [
