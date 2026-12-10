@@ -43,6 +43,10 @@ def _sample_frames(today: date) -> tuple[pd.DataFrame, pd.DataFrame]:
         tasks[column] = now
     tasks.loc[tasks["status"] == "완료", "completed_at"] = now
     projects = pd.read_csv(SAMPLE_PROJECTS_PATH, keep_default_na=False)
+    if "estimated_max_hours" not in tasks.columns:
+        tasks["estimated_max_hours"] = tasks["estimated_hours"]
+    else:
+        tasks["estimated_max_hours"] = pd.to_numeric(tasks["estimated_max_hours"], errors="coerce").fillna(tasks["estimated_hours"])
     return tasks, projects
 
 
@@ -178,11 +182,11 @@ class DemoSessionStore:
             row = {"project": name, "created_at": self._now().replace(tzinfo=None).isoformat(timespec="seconds")}
             self._save_projects(pd.concat([projects, pd.DataFrame([row])], ignore_index=True))
 
-    def add_task(self, task_name: str, due_date: date, importance: int | None = None, estimated_hours: float | None = None, **kwargs: object) -> dict:
+    def add_task(self, task_name: str, due_date: date, importance: int | None = None, estimated_hours: float | None = None, estimated_max_hours: float | None = None, **kwargs: object) -> dict:
         from taskpilot.storage import _automatic_impact_values, _importance_values, _text_or_default, _validate_status, _validate_task_fields
         from taskpilot.dependencies import serialize_predecessor_ids, validate_predecessors
         tasks = self.load_tasks()
-        name, due_text, provided, hours = _validate_task_fields(task_name, due_date, importance, estimated_hours)
+        name, due_text, provided, hours, max_hours = _validate_task_fields(task_name, due_date, importance, estimated_hours, estimated_max_hours)
         project = _text_or_default(kwargs.get("project"), "미분류")
         assignee = _text_or_default(kwargs.get("assignee"), "미지정")
         duplicate = ((tasks["task_name"].astype(str) == name) & (tasks["due_date"].astype(str) == due_text) & (tasks["project"].astype(str) == project) & (tasks["assignee"].astype(str) == assignee))
@@ -195,24 +199,24 @@ class DemoSessionStore:
         predecessors = validate_predecessors(tasks, next_id, kwargs.get("predecessor_ids"))
         impact, impact_source = _automatic_impact_values(name, description)
         now = self._now().replace(tzinfo=None).isoformat(timespec="seconds")
-        row = {"id": next_id, "task_name": name, "due_date": due_text, "importance": score, "estimated_hours": hours, "completed": status == "완료", "project": project, "assignee": assignee, "status": status, "description": description, "created_at": now, "updated_at": now, "completed_at": now if status == "완료" else "", "auto_importance": auto, "importance_method": method, "importance_reason": reason, "importance_source": source, "impact_level": impact, "impact_source": impact_source, "predecessor_ids": serialize_predecessor_ids(predecessors)}
+        row = {"id": next_id, "task_name": name, "due_date": due_text, "importance": score, "estimated_hours": hours, "estimated_max_hours": max_hours, "completed": status == "완료", "project": project, "assignee": assignee, "status": status, "description": description, "created_at": now, "updated_at": now, "completed_at": now if status == "완료" else "", "auto_importance": auto, "importance_method": method, "importance_reason": reason, "importance_source": source, "impact_level": impact, "impact_source": impact_source, "predecessor_ids": serialize_predecessor_ids(predecessors)}
         self._save_tasks(pd.concat([tasks, pd.DataFrame([row])], ignore_index=True))
         return row
 
-    def update_task(self, task_id: int, task_name: str, due_date: date, importance: int | None, estimated_hours: float, **kwargs: object) -> None:
+    def update_task(self, task_id: int, task_name: str, due_date: date, importance: int | None, estimated_hours: float, estimated_max_hours: float | None = None, **kwargs: object) -> None:
         tasks = self.load_tasks()
         match = tasks["id"].astype(int) == int(task_id)
         if not match.any():
             raise ValueError("해당 업무를 찾을 수 없습니다.")
         from taskpilot.storage import _automatic_impact_values, _importance_values, _text_or_default, _validate_status, _validate_task_fields
         from taskpilot.dependencies import serialize_predecessor_ids, validate_predecessors
-        name, due_text, provided, hours = _validate_task_fields(task_name, due_date, importance, estimated_hours)
+        name, due_text, provided, hours, max_hours = _validate_task_fields(task_name, due_date, importance, estimated_hours, estimated_max_hours)
         description = _text_or_default(kwargs.get("description"), "")
         score, auto, method, reason, source = _importance_values(name, description, provided, kwargs.get("importance_override"))
         status = _validate_status(kwargs.get("status", tasks.loc[match, "status"].iloc[0]))
         predecessors = validate_predecessors(tasks, task_id, kwargs.get("predecessor_ids", tasks.loc[match, "predecessor_ids"].iloc[0]))
         impact, impact_source = _automatic_impact_values(name, description)
-        values = {"task_name": name, "due_date": due_text, "importance": score, "estimated_hours": hours, "project": _text_or_default(kwargs.get("project"), "미분류"), "assignee": _text_or_default(kwargs.get("assignee"), "미지정"), "status": status, "completed": status == "완료", "description": description, "auto_importance": str(auto), "importance_method": method, "importance_reason": reason, "importance_source": source, "impact_level": impact, "impact_source": impact_source, "predecessor_ids": serialize_predecessor_ids(predecessors), "updated_at": self._now().replace(tzinfo=None).isoformat(timespec="seconds")}
+        values = {"task_name": name, "due_date": due_text, "importance": score, "estimated_hours": hours, "estimated_max_hours": max_hours, "project": _text_or_default(kwargs.get("project"), "미분류"), "assignee": _text_or_default(kwargs.get("assignee"), "미지정"), "status": status, "completed": status == "완료", "description": description, "auto_importance": str(auto), "importance_method": method, "importance_reason": reason, "importance_source": source, "impact_level": impact, "impact_source": impact_source, "predecessor_ids": serialize_predecessor_ids(predecessors), "updated_at": self._now().replace(tzinfo=None).isoformat(timespec="seconds")}
         for key, value in values.items():
             tasks.loc[match, key] = value
         self._save_tasks(tasks)

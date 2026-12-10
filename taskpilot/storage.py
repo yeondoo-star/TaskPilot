@@ -14,7 +14,7 @@ from taskpilot.dependencies import (
 )
 from taskpilot.importance import evaluate_importance
 
-LEGACY_COLUMNS = ["id", "task_name", "due_date", "importance", "estimated_hours", "completed"]
+LEGACY_COLUMNS = ["id", "task_name", "due_date", "importance", "estimated_hours", "estimated_max_hours", "completed"]
 METADATA_COLUMNS = [
     "project",
     "assignee",
@@ -72,6 +72,10 @@ def _normalize_tasks(tasks: pd.DataFrame) -> pd.DataFrame:
     for column in LEGACY_COLUMNS:
         if column not in normalized.columns:
             normalized[column] = pd.Series(dtype="object")
+    # Legacy single-duration records use the same value as their safe maximum.
+    normalized["estimated_max_hours"] = normalized["estimated_max_hours"].where(
+        ~normalized["estimated_max_hours"].map(_is_blank), normalized["estimated_hours"]
+    )
 
     completed = normalized["completed"].map(_as_bool)
     raw_status = normalized["status"] if "status" in normalized.columns else pd.Series("", index=normalized.index)
@@ -186,8 +190,8 @@ def _save_tasks(csv_path: str | Path, tasks: pd.DataFrame) -> None:
 
 
 def _validate_task_fields(
-    task_name: str, due_date: date, importance: int | None, estimated_hours: float | None
-) -> tuple[str, str, int | None, float]:
+    task_name: str, due_date: date, importance: int | None, estimated_hours: float | None, estimated_max_hours: float | None = None
+) -> tuple[str, str, int | None, float, float]:
     """Validate user-entered legacy task fields and return CSV-ready values."""
     name = task_name.strip()
     if not name:
@@ -196,9 +200,13 @@ def _validate_task_fields(
         raise ValueError("마감일 형식이 올바르지 않습니다.")
     if importance is not None and not 1 <= int(importance) <= 5:
         raise ValueError("중요도는 1~5 사이여야 합니다.")
-    if estimated_hours is None or float(estimated_hours) <= 0:
+    if estimated_hours is None:
         raise ValueError("예상 소요 시간은 0보다 커야 합니다.")
-    return name, due_date.isoformat(), (int(importance) if importance is not None else None), float(estimated_hours)
+    minimum = float(estimated_hours)
+    maximum = minimum if estimated_max_hours is None else float(estimated_max_hours)
+    if minimum <= 0 or maximum <= 0 or minimum > maximum:
+        raise ValueError("예상 소요 시간은 0보다 크고 최소 시간은 최대 시간을 초과할 수 없습니다.")
+    return name, due_date.isoformat(), (int(importance) if importance is not None else None), minimum, maximum
 
 
 def _importance_values(
@@ -266,6 +274,7 @@ def add_task(
     due_date: date,
     importance: int | None = None,
     estimated_hours: float | None = None,
+    estimated_max_hours: float | None = None,
     *,
     project: str | None = None,
     assignee: str | None = None,
@@ -275,8 +284,8 @@ def add_task(
     predecessor_ids: object = None,
 ) -> dict:
     """Validate, automatically assess, add, and persist a v2.1 task."""
-    name, due_date_text, provided_importance, normalized_hours = _validate_task_fields(
-        task_name, due_date, importance, estimated_hours
+    name, due_date_text, provided_importance, normalized_hours, normalized_max_hours = _validate_task_fields(
+        task_name, due_date, importance, estimated_hours, estimated_max_hours
     )
     normalized_description = _text_or_default(description, "")
     (
@@ -308,6 +317,7 @@ def add_task(
         "due_date": due_date_text,
         "importance": normalized_importance,
         "estimated_hours": normalized_hours,
+        "estimated_max_hours": normalized_max_hours,
         "completed": normalized_status == COMPLETED_STATUS,
         "project": normalized_project,
         "assignee": normalized_assignee,
@@ -352,6 +362,7 @@ def update_task(
     due_date: date,
     importance: int | None,
     estimated_hours: float,
+    estimated_max_hours: float | None = None,
     *,
     project: str | None = None,
     assignee: str | None = None,
@@ -361,8 +372,8 @@ def update_task(
     predecessor_ids: object = None,
 ) -> None:
     """Update a task and retain either automatic or user-corrected importance."""
-    name, due_date_text, provided_importance, normalized_hours = _validate_task_fields(
-        task_name, due_date, importance, estimated_hours
+    name, due_date_text, provided_importance, normalized_hours, normalized_max_hours = _validate_task_fields(
+        task_name, due_date, importance, estimated_hours, estimated_max_hours
     )
     tasks = load_tasks(csv_path)
     match = _task_match(tasks, task_id)
@@ -386,11 +397,12 @@ def update_task(
         task_id,
         existing_predecessors if predecessor_ids is None else predecessor_ids,
     )
-    tasks.loc[match, ["task_name", "due_date", "importance", "estimated_hours"]] = [
+    tasks.loc[match, ["task_name", "due_date", "importance", "estimated_hours", "estimated_max_hours"]] = [
         name,
         due_date_text,
         normalized_importance,
         normalized_hours,
+        normalized_max_hours,
     ]
     if project is not None:
         tasks.loc[match, "project"] = _text_or_default(project, DEFAULT_PROJECT)

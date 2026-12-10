@@ -1,7 +1,7 @@
 """Core priority calculation for TaskPilot."""
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 import pandas as pd
 
@@ -66,6 +66,8 @@ SMART_SCORE_COLUMNS = (
     "feasibility_score",
     "status_score",
     "impact_score",
+    "schedule_available_hours",
+    "schedule_risk_score",
     "smart_score",
 )
 
@@ -79,6 +81,36 @@ def execution_feasibility_score(estimated_hours: object) -> int:
         return 1
     if hours > 8:
         return -1
+    return 0
+
+
+def available_work_hours(due_date: object, today: date, daily_capacity: float = 8.0) -> float:
+    """Return weekday work capacity from today through a deadline, inclusive."""
+    due = pd.to_datetime(due_date).date()
+    if due < today:
+        return 0.0
+    current = today
+    hours = 0.0
+    while current <= due:
+        if current.weekday() < 5:
+            hours += daily_capacity
+        current += timedelta(days=1)
+    return hours
+
+
+def schedule_risk_score(maximum_hours: object, due_date: object, today: date) -> int:
+    """Score deadline capacity risk, reserving overdue handling for its own bonus."""
+    due = pd.to_datetime(due_date).date()
+    if due < today:
+        return 0
+    available = available_work_hours(due, today)
+    maximum = float(maximum_hours)
+    if available <= 0 or maximum > available:
+        return 3
+    if maximum >= available * 0.75:
+        return 2
+    if maximum >= available * 0.5:
+        return 1
     return 0
 
 
@@ -118,6 +150,12 @@ def _score_smart_tasks(tasks: pd.DataFrame, current_date: date) -> pd.DataFrame:
     ranked["estimated_hours"] = pd.to_numeric(
         ranked["estimated_hours"], errors="raise"
     ).astype(float)
+    if "estimated_max_hours" not in ranked.columns:
+        ranked["estimated_max_hours"] = ranked["estimated_hours"]
+    else:
+        ranked["estimated_max_hours"] = pd.to_numeric(
+            ranked["estimated_max_hours"], errors="coerce"
+        ).fillna(ranked["estimated_hours"]).astype(float)
     ranked["due_date"] = pd.to_datetime(ranked["due_date"], errors="raise")
     if "impact_level" not in ranked.columns:
         ranked["impact_level"] = "미확인"
@@ -136,6 +174,15 @@ def _score_smart_tasks(tasks: pd.DataFrame, current_date: date) -> pd.DataFrame:
     ranked["impact_score"] = ranked.apply(
         lambda task: impact_score(task["impact_level"], task["importance"]), axis=1
     ).astype("int64")
+    ranked["schedule_available_hours"] = ranked["due_date"].apply(
+        lambda due: available_work_hours(due, current_date)
+    ).astype(float)
+    ranked["schedule_risk_score"] = ranked.apply(
+        lambda task: schedule_risk_score(
+            task["estimated_max_hours"], task["due_date"], current_date
+        ),
+        axis=1,
+    ).astype("int64")
     ranked["smart_score"] = (
         ranked["importance_component"]
         + ranked["urgency_score"]
@@ -143,6 +190,7 @@ def _score_smart_tasks(tasks: pd.DataFrame, current_date: date) -> pd.DataFrame:
         + ranked["feasibility_score"]
         + ranked["status_score"]
         + ranked["impact_score"]
+        + ranked["schedule_risk_score"]
     ).astype("int64")
     return ranked.sort_values(
         by=["smart_score", "due_date", "id"], ascending=[False, True, True]
@@ -225,6 +273,11 @@ def explain_smart_recommendation(task: pd.Series) -> str:
     ]
     if int(task["overdue_bonus"]) > 0:
         parts.append("마감 초과 가중치 +5")
+    schedule_risk = int(task["schedule_risk_score"])
+    if schedule_risk:
+        parts.append(
+            f"마감까지 가용 시간 {float(task['schedule_available_hours']):.1f}시간 대비 일정 위험 +{schedule_risk}"
+        )
     feasibility = int(task["feasibility_score"])
     if feasibility > 0:
         parts.append(f"예상 {float(task['estimated_hours']):.1f}시간으로 실행 가능성 +{feasibility}")

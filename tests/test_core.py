@@ -2,7 +2,13 @@ from datetime import date
 
 import pandas as pd
 
-from taskpilot.core import explain_recommendation, rank_tasks
+from taskpilot.core import (
+    available_work_hours,
+    explain_recommendation,
+    rank_tasks,
+    schedule_risk_score,
+    smart_rank_tasks,
+)
 from taskpilot.storage import (
     add_task,
     create_project,
@@ -69,6 +75,48 @@ def test_rank_tasks_returns_empty_scored_table_when_every_task_is_completed():
     assert ranked["importance"].dtype.kind in "iu"
     assert ranked["urgency_score"].dtype.kind in "iu"
     assert ranked["priority_score"].dtype.kind in "iu"
+
+
+def test_available_work_hours_counts_kst_weekdays_through_deadline_and_zeroes_overdue():
+    today = date(2026, 12, 10)  # Thursday
+
+    assert available_work_hours("2026-12-10", today) == 8.0
+    assert available_work_hours("2026-12-14", today) == 24.0
+    assert available_work_hours("2026-12-09", today) == 0.0
+
+
+def test_smart_ranking_falls_back_to_minimum_duration_and_adds_schedule_risk_band():
+    tasks = pd.DataFrame(
+        [
+            {
+                "id": 1,
+                "task_name": "범위 없는 위험 업무",
+                "due_date": "2026-12-10",
+                "importance": 3,
+                "estimated_hours": 9,
+                "completed": False,
+                "status": "대기",
+                "predecessor_ids": "[]",
+            }
+        ]
+    )
+
+    ranked = smart_rank_tasks(tasks, today=date(2026, 12, 10))
+
+    assert ranked.loc[0, "estimated_max_hours"] == 9.0
+    assert ranked.loc[0, "schedule_available_hours"] == 8.0
+    assert ranked.loc[0, "schedule_risk_score"] == 3
+    assert ranked.loc[0, "smart_score"] == 13
+
+
+def test_schedule_risk_uses_all_capacity_bands_and_does_not_bonus_overdue_work():
+    today = date(2026, 12, 10)  # Thursday; deadline capacity is 8 hours.
+
+    assert schedule_risk_score(9, "2026-12-10", today) == 3
+    assert schedule_risk_score(6, "2026-12-10", today) == 2
+    assert schedule_risk_score(4, "2026-12-10", today) == 1
+    assert schedule_risk_score(3, "2026-12-10", today) == 0
+    assert schedule_risk_score(99, "2026-12-09", today) == 0
 
 
 def test_legacy_csv_is_migrated_without_losing_existing_task_values(tmp_path):

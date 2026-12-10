@@ -68,7 +68,7 @@ def test_valid_payload_restores_frames_without_using_server_csv():
 
     assert result.status == "valid"
     assert result.tasks is not None and result.projects is not None
-    assert result.tasks.to_dict("records") == tasks.to_dict("records")
+    assert result.tasks.to_dict("records") == [{**tasks.to_dict("records")[0], "estimated_max_hours": 1.0}]
     assert result.projects.to_dict("records") == projects.to_dict("records")
 
 

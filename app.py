@@ -293,7 +293,10 @@ with st.sidebar:
         status = st.selectbox("상태", STATUS_OPTIONS, index=0, key="new_status")
         due_date = st.date_input("마감일", key="new_due_date")
         estimated_hours = st.number_input(
-            "예상 소요 시간", min_value=0.5, max_value=100.0, step=0.5, key="new_estimated_hours"
+            "최소 예상 소요 시간", min_value=0.5, max_value=100.0, step=0.5, key="new_estimated_hours"
+        )
+        estimated_max_hours = st.number_input(
+            "최대 예상 소요 시간", min_value=0.5, max_value=100.0, step=0.5, value=estimated_hours, key="new_estimated_max_hours"
         )
         description = st.text_area("업무 설명", max_chars=1000, placeholder="업무의 목적·범위·완료 기준을 입력하세요.", key="new_description")
         predecessor_text = st.text_input("선행 업무 ID", placeholder="쉼표로 구분, 예: 1, 3", key="new_predecessor_ids")
@@ -313,6 +316,7 @@ with st.sidebar:
                 task_name,
                 due_date,
                 estimated_hours=estimated_hours,
+                estimated_max_hours=estimated_max_hours,
                 project=project,
                 assignee=assignee,
                 status=status,
