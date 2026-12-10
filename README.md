@@ -60,11 +60,21 @@ python3 -m venv .venv
 ./.venv/bin/python scripts/init_sample_data.py --force
 ```
 
-### 3. 앱 실행
+### 3. 모드 선택 및 앱 실행
+
+로컬 CSV 모드는 기존과 같이 실행합니다.
 
 ```bash
-./.venv/bin/streamlit run app.py --server.address 127.0.0.1 --server.port 8501 --server.headless true
+TASKPILOT_MODE=local TASKPILOT_ALLOW_LOCAL_STORAGE=true ./.venv/bin/streamlit run app.py --server.address 127.0.0.1 --server.port 8501 --server.headless true
 ```
+
+공개 배포는 서버 환경변수 `TASKPILOT_PUBLIC_DEPLOYMENT=true`를 반드시 설정합니다. 이 값이 있으면 `TASKPILOT_MODE=local` 또는 잘못된 모드 값이어도 세션 기반 데모 모드로 강제됩니다.
+
+```bash
+TASKPILOT_PUBLIC_DEPLOYMENT=true ./.venv/bin/streamlit run app.py --server.address 127.0.0.1 --server.port 8501 --server.headless true
+```
+
+데모 모드는 추적되는 합성 샘플에서 KST 접속일 기준 마감일을 생성하고 `st.session_state`에만 보관합니다. 로컬 `data/tasks.csv`와 `data/projects.csv`를 읽거나 쓰지 않으며, 세션 종료·앱 재시작 시 데이터가 사라질 수 있습니다.
 
 브라우저에서 `http://127.0.0.1:8501`로 접속합니다.
 

@@ -6,7 +6,7 @@
 
 ## 보존 검증
 
-- 중간고사 스냅샷: `TaskPilot-midterm-backup-20261209-105042/TaskPilot_midterm_snapshot.tar.gz` (로컬 보관)
+- 중간고사 스냅샷: 로컬 보호 백업 아카이브(비추적)
 - 아카이브 무결성 검사: 통과
 - 아카이브 SHA-256: `7252ccc108a41ea1bece4d78d20eb6c39ecbdd500aa96c5745ba5cf7c522302`
 - 아카이브에 `TaskPilot/data/tasks.csv`, `TaskPilot/data/projects.csv` 포함 확인
