@@ -1,8 +1,11 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 from taskpilot.demo_store import DemoSessionStore, resolve_runtime_mode
+
+KST = ZoneInfo("Asia/Seoul")
 
 
 def test_new_demo_session_uses_kst_relative_synthetic_sample_data():
@@ -37,3 +40,54 @@ def test_two_demo_sessions_are_isolated_and_reset_affects_only_current_session()
     a.reset()
     assert len(a.load_tasks()) == baseline_b
     assert len(b.load_tasks()) == baseline_b
+
+
+def test_consent_controls_browser_payload_and_task_mutation_refreshes_its_ttl():
+    state: dict[str, object] = {}
+    store = DemoSessionStore(
+        state,
+        today=date(2026, 12, 10),
+        now=lambda: datetime(2026, 12, 10, 9, tzinfo=KST),
+    )
+
+    assert store.browser_payload() is None
+    store.grant_storage_consent()
+    payload = store.browser_payload()
+    assert payload is not None
+    assert payload["last_mutation_at"] == "2026-12-10T09:00:00+09:00"
+
+    store._now = lambda: datetime(2026, 12, 11, 10, tzinfo=KST)  # test clock injection
+    store.add_task("저장 대상 업무", date(2026, 12, 12), estimated_hours=1)
+    changed = store.browser_payload()
+    assert changed is not None
+    assert changed["last_mutation_at"] == "2026-12-11T10:00:00+09:00"
+
+
+def test_browser_payload_hydrates_only_after_consent_and_expired_data_resets():
+    source_state: dict[str, object] = {}
+    source = DemoSessionStore(source_state, today=date(2026, 12, 10), now=lambda: datetime(2026, 12, 10, 9, tzinfo=KST))
+    source.grant_storage_consent()
+    source.add_task("복원 업무", date(2026, 12, 12), estimated_hours=1)
+    payload = source.browser_payload()
+
+    restored_state: dict[str, object] = {}
+    restored = DemoSessionStore(restored_state, today=date(2026, 12, 20), now=lambda: datetime(2026, 12, 12, 9, tzinfo=KST))
+    assert restored.hydrate_browser_payload(payload) == "valid"
+    assert "복원 업무" in restored.load_tasks()["task_name"].tolist()
+
+    expired_state: dict[str, object] = {}
+    expired = DemoSessionStore(expired_state, today=date(2026, 12, 20), now=lambda: datetime(2026, 12, 18, 10, tzinfo=KST))
+    assert expired.hydrate_browser_payload(payload) == "expired"
+    assert "복원 업무" not in expired.load_tasks()["task_name"].tolist()
+
+
+def test_revoking_consent_removes_only_taskpilot_persistence_state():
+    state: dict[str, object] = {"unrelated_session_value": "keep"}
+    store = DemoSessionStore(state, today=date(2026, 12, 10), now=lambda: datetime(2026, 12, 10, 9, tzinfo=KST))
+    store.grant_storage_consent()
+
+    store.revoke_storage_consent()
+
+    assert store.storage_consent is False
+    assert store.browser_payload() is None
+    assert state["unrelated_session_value"] == "keep"

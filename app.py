@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 from pathlib import Path
+import secrets
 
 import pandas as pd
 import streamlit as st
@@ -18,6 +19,7 @@ from taskpilot.core import (
     smart_rank_tasks,
 )
 from taskpilot.importance import evaluate_importance
+from taskpilot.browser_storage import BrowserStorage
 from taskpilot.demo_store import DemoSessionStore, resolve_runtime_mode
 from taskpilot.nlp import kst_today as nlp_kst_today
 from taskpilot.nlp import parse_natural_task
@@ -49,16 +51,98 @@ PROJECTS_PATH = Path(__file__).parent / "data" / "projects.csv"
 STATUS_OPTIONS = ["대기", ACTIVE_STATUS, "검토 중", COMPLETED_STATUS]
 RUNTIME_MODE = resolve_runtime_mode()
 DEMO_MODE = RUNTIME_MODE == "demo"
+DEMO_STORAGE_LABEL = "현재 브라우저에 저장" if DEMO_MODE else "CSV에 저장"
+
+st.set_page_config(page_title="TaskPilot v3.0", page_icon="✅", layout="wide")
 
 if DEMO_MODE:
     _demo_store = DemoSessionStore(st.session_state)
+    _browser_storage = BrowserStorage()
+    _browser_payload = _browser_storage.read()
+    # Browser components return localStorage asynchronously. Stop at the read phase
+    # until the component confirms a result, so sample data cannot overwrite it.
+    if not _browser_storage.read_complete:
+        st.stop()
+    if not st.session_state.get("demo_browser_storage_hydrated"):
+        if _browser_payload is not None:
+            st.session_state["demo_browser_storage_token"] = _browser_storage.active_token
+            _hydrate_status = _demo_store.hydrate_browser_payload(_browser_payload)
+            st.session_state["demo_browser_storage_hydrated"] = True
+            if _hydrate_status == "expired":
+                st.session_state["demo_storage_notice"] = "보관 기간(7일)이 지난 브라우저 데이터는 삭제하고 합성 데모 데이터로 초기화했습니다."
+                st.session_state["demo_browser_storage_pending_write"] = _demo_store.browser_payload() or {}
+            elif _hydrate_status == "invalid":
+                st.session_state["demo_storage_notice"] = "브라우저 저장 데이터를 안전하게 복원할 수 없어 임시 체험 모드로 전환했습니다."
+                st.session_state["demo_browser_storage_pending_remove"] = True
+        else:
+            st.session_state["demo_browser_storage_hydrated"] = True
+
+    _pending_remove = st.session_state.get("demo_browser_storage_pending_remove")
+    if _pending_remove:
+        _remove_result = _browser_storage.clear()
+        if _remove_result is None:
+            st.stop()
+        st.session_state.pop("demo_browser_storage_pending_remove", None)
+        if _remove_result is True:
+            _demo_store.revoke_storage_consent()
+            st.session_state.pop("demo_browser_storage_token", None)
+            st.session_state["demo_storage_notice"] = "TaskPilot의 브라우저 저장 데이터를 삭제하고 임시 체험으로 전환했습니다."
+        else:
+            st.session_state["demo_storage_notice"] = "브라우저 저장 데이터를 삭제하지 못했습니다. 브라우저 설정을 확인하세요."
+        st.rerun()
+
+    _pending_grant = st.session_state.get("demo_browser_storage_pending_grant")
+    if isinstance(_pending_grant, str):
+        _grant_result = _browser_storage.grant(_pending_grant)
+        if _grant_result is None:
+            st.stop()
+        st.session_state.pop("demo_browser_storage_pending_grant", None)
+        if _grant_result is False:
+            _demo_store.revoke_storage_consent()
+            st.session_state.pop("demo_browser_storage_token", None)
+            st.session_state.pop("demo_browser_storage_pending_write", None)
+            st.session_state["demo_storage_notice"] = "브라우저 저장을 사용할 수 없어 현재 세션에서만 임시로 체험합니다."
+        st.rerun()
+
+    _pending_payload = st.session_state.get("demo_browser_storage_pending_write")
+    if isinstance(_pending_payload, dict):
+        _consent_token = st.session_state.get("demo_browser_storage_token")
+        _write_result = _browser_storage.write(_pending_payload, _consent_token) if isinstance(_consent_token, str) else False
+        if _write_result is None:
+            st.stop()
+        if _write_result is False:
+            _demo_store.revoke_storage_consent()
+            st.session_state.pop("demo_browser_storage_pending_write", None)
+            st.session_state["demo_storage_notice"] = "브라우저 저장을 사용할 수 없어 현재 세션에서만 임시로 체험합니다."
+        else:
+            st.session_state.pop("demo_browser_storage_pending_write", None)
+            st.session_state["demo_consent_decided"] = True
+        st.rerun()
+
+    def _persist_demo_change() -> None:
+        payload = _demo_store.browser_payload()
+        if payload is not None and isinstance(st.session_state.get("demo_browser_storage_token"), str):
+            st.session_state["demo_browser_storage_pending_write"] = payload
+
     def load_tasks(_path): return _demo_store.load_tasks()
     def load_projects(_path): return _demo_store.load_projects()
     def list_project_names(_path, tasks): return _demo_store.project_names(tasks)
-    def create_project(_path, project): return _demo_store.create_project(project)
-    def add_task(_path, *args, **kwargs): return _demo_store.add_task(*args, **kwargs)
-    def update_task(_path, *args, **kwargs): return _demo_store.update_task(*args, **kwargs)
-    def delete_task(_path, task_id): return _demo_store.delete_task(task_id)
+    def create_project(_path, project):
+        result = _demo_store.create_project(project)
+        _persist_demo_change()
+        return result
+    def add_task(_path, *args, **kwargs):
+        result = _demo_store.add_task(*args, **kwargs)
+        _persist_demo_change()
+        return result
+    def update_task(_path, *args, **kwargs):
+        result = _demo_store.update_task(*args, **kwargs)
+        _persist_demo_change()
+        return result
+    def delete_task(_path, task_id):
+        result = _demo_store.delete_task(task_id)
+        _persist_demo_change()
+        return result
 
 
 def parse_predecessor_text(value: str) -> list[int]:
@@ -71,18 +155,67 @@ def parse_predecessor_text(value: str) -> list[int]:
     except ValueError as error:
         raise ValueError("선행 업무 ID는 쉼표로 구분한 양의 정수로 입력하세요.") from error
 
-st.set_page_config(page_title="TaskPilot v2.1", page_icon="✅", layout="wide")
-st.title("TaskPilot v2.1")
-st.caption("프로젝트·담당자·상태·규칙 기반 자동 중요도 평가를 지원하는 로컬 업무 관리 MVP · 합성 데이터만 사용")
+st.title("TaskPilot v3.0")
+st.caption("프로젝트·담당자·상태·규칙 기반 자동 중요도 평가를 지원하는 업무 관리 도구 · 공개 데모는 합성 데이터만 사용")
+
+if DEMO_MODE:
+    notice = st.session_state.pop("demo_storage_notice", None)
+    if notice:
+        st.info(notice)
+    if not _demo_store.storage_consent and not st.session_state.get("demo_consent_decided"):
+        st.subheader("TaskPilot 데모 이용 안내")
+        st.markdown(
+            "본 서비스는 TaskPilot v3.0의 기능을 체험하기 위한 공개 데모 환경입니다.\n\n"
+            "- 저장에 동의한 경우 업무 데이터는 현재 사용 중인 브라우저에 저장됩니다.\n"
+            "- 다른 사용자와 업무 데이터가 공유되지 않습니다.\n"
+            "- 마지막 업무 변경일로부터 7일이 지나면 다음 접속 시 데이터가 자동으로 초기화됩니다.\n"
+            "- 왼쪽 사이드바 하단의 **데모 데이터 관리**에서 언제든지 데이터를 초기화하거나 저장 동의를 철회할 수 있습니다.\n"
+            "- 저장에 동의하지 않아도 모든 핵심 기능을 체험할 수 있지만, 새로고침하면 데이터가 초기화됩니다.\n"
+            "- 실제 개인정보 및 회사 기밀정보는 입력하지 마세요."
+        )
+        accept, temporary = st.columns(2)
+        if accept.button("데이터 저장에 동의하고 시작하기", type="primary"):
+            _consent_token = secrets.token_urlsafe(32)
+            _demo_store.grant_storage_consent()
+            st.session_state["demo_browser_storage_token"] = _consent_token
+            st.session_state["demo_browser_storage_pending_grant"] = _consent_token
+            st.session_state["demo_browser_storage_pending_write"] = _demo_store.browser_payload() or {}
+            st.rerun()
+        if temporary.button("저장하지 않고 체험하기"):
+            st.session_state["demo_consent_decided"] = True
+            st.rerun()
+        st.stop()
 
 if DEMO_MODE:
     with st.sidebar:
-        st.info("공개 체험용 데모입니다. 모든 데이터는 가상 합성 데이터이며 현재 세션에만 유지됩니다. 세션 종료·앱 재시작 시 사라질 수 있으므로 실제 회사·고객 정보나 개인정보를 입력하지 마세요.")
-        reset_confirmed = st.checkbox("현재 세션의 데모 데이터를 초기화하는 것을 확인했습니다.", key="demo_reset_confirm")
+        st.info("공개 체험용 데모입니다. 데이터는 브라우저별로 격리되며, 실제 회사·고객 정보나 개인정보를 입력하지 마세요.")
+        st.header("데모 데이터 관리")
+        if _demo_store.storage_consent:
+            st.success("데이터 저장 상태: 저장 동의")
+            st.caption(f"마지막 업무 변경일: {_demo_store.last_mutation_at or '확인 중'} (KST)")
+            st.caption(f"데이터 만료일: {_demo_store.expires_at or '확인 중'} (KST)")
+        else:
+            st.warning("데이터 저장 상태: 임시 체험")
+            st.caption("새로고침·브라우저 종료 후 데이터가 유지되지 않습니다.")
+        reset_confirmed = st.checkbox("현재 브라우저의 데모 데이터를 초기화하는 것을 확인했습니다.", key="demo_reset_confirm")
         if st.button("데모 데이터 초기화", disabled=not reset_confirmed):
             _demo_store.reset()
+            _persist_demo_change()
             for key in ("daily_plan", "natural_parse_result", "importance_feedback"):
                 st.session_state.pop(key, None)
+            st.session_state["demo_storage_notice"] = "현재 브라우저의 데모 데이터를 합성 초기 상태로 복원했습니다."
+            st.rerun()
+        if _demo_store.storage_consent:
+            revoke_confirmed = st.checkbox("브라우저 저장 동의를 철회하고 데이터를 삭제하는 것을 확인했습니다.", key="demo_revoke_confirm")
+            if st.button("데이터 저장 동의 철회", disabled=not revoke_confirmed):
+                st.session_state["demo_browser_storage_pending_remove"] = True
+                st.rerun()
+        elif st.button("임시 체험 데이터를 이 브라우저에 저장하기"):
+            _consent_token = secrets.token_urlsafe(32)
+            _demo_store.grant_storage_consent()
+            st.session_state["demo_browser_storage_token"] = _consent_token
+            st.session_state["demo_browser_storage_pending_grant"] = _consent_token
+            st.session_state["demo_browser_storage_pending_write"] = _demo_store.browser_payload() or {}
             st.rerun()
 
 all_tasks = load_tasks(DATA_PATH)
@@ -110,11 +243,11 @@ with st.sidebar:
     st.caption("중요도는 업무명과 설명을 바탕으로 규칙 기반으로 자동 산정됩니다. 마감일과 예상 소요시간은 중요도에 반영하지 않습니다.")
     importance_feedback = st.session_state.pop("importance_feedback", None)
     if importance_feedback:
-        st.success(f"업무를 CSV에 저장했습니다. 자동 산정 중요도: {importance_feedback['importance']}/5 · 영향도: {importance_feedback['impact_level']}")
+        st.success(f"업무를 {DEMO_STORAGE_LABEL}했습니다. 자동 산정 중요도: {importance_feedback['importance']}/5 · 영향도: {importance_feedback['impact_level']}")
         st.caption(f"판단 근거: {importance_feedback['reason']}")
 
     st.subheader("자연어 기반 업무 등록")
-    st.caption("문장을 추출해도 저장되지 않습니다. 결과를 확인·수정한 뒤 아래 ‘업무 저장’을 눌러야만 CSV에 저장됩니다.")
+    st.caption(f"문장을 추출해도 저장되지 않습니다. 결과를 확인·수정한 뒤 아래 ‘업무 저장’을 눌러야만 {DEMO_STORAGE_LABEL}됩니다.")
     natural_text = st.text_area(
         "자연어 업무 입력",
         placeholder="예: 내일까지 고객사 피드백 정리 2시간",
@@ -367,7 +500,7 @@ with plan_tab:
         generate_plan = st.button("오늘 계획 생성", type="primary")
     with plan_right:
         st.info(
-            "업무 계획을 생성해도 업무 상태와 CSV 데이터는 변경되지 않습니다. "
+            "업무 계획을 생성해도 업무 상태와 저장된 업무 데이터는 변경되지 않습니다. "
             "가용 시간을 변경한 뒤 버튼을 다시 누르면 계획을 새로 계산합니다."
         )
 
@@ -534,7 +667,7 @@ with tasks_tab:
                     except (TypeError, ValueError) as error:
                         st.error(f"수정하지 못했습니다: {error}")
                     else:
-                        st.success("수정 내용을 CSV에 저장했습니다.")
+                        st.success(f"수정 내용을 {DEMO_STORAGE_LABEL}했습니다.")
                         st.rerun()
 
                 st.subheader("업무 삭제")
