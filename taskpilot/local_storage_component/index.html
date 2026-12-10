@@ -7,6 +7,7 @@
   "use strict";
   const STORAGE_KEY = "taskpilot.v3.demo.persistence";
   const CONSENT_KEY = "taskpilot.v3.demo.persistence.consent";
+  const LOCK_NAME = "taskpilot.v3.demo.persistence.lock";
   const allowed = new Set(["read", "write", "remove", "grant"]);
 
   function post(type, data) {
@@ -18,7 +19,7 @@
   function validToken(token) {
     return typeof token === "string" && token.length >= 16;
   }
-  function render(event) {
+  async function render(event) {
     if (!event.data || event.data.type !== "streamlit:render") return;
     const args = event.data.args || {};
     const operation = args.operation;
@@ -26,39 +27,45 @@
       respond({ready: true, ok: false, error: "unsupported_operation"});
       return;
     }
-    try {
-      if (operation === "read") {
-        const raw = window.localStorage.getItem(STORAGE_KEY);
-        const token = window.localStorage.getItem(CONSENT_KEY);
-        const record = raw === null ? null : JSON.parse(raw);
-        const value = record && record.token === token && record.payload && typeof record.payload === "object"
-          ? record : null;
-        respond({ready: true, value});
-      } else if (operation === "grant") {
-        if (!validToken(args.token)) throw new Error("invalid_token");
-        window.localStorage.setItem(CONSENT_KEY, args.token);
-        respond({ready: true, ok: true});
-      } else if (operation === "write") {
-        if (!validToken(args.token) || !args.payload || typeof args.payload !== "object" || Array.isArray(args.payload)) {
-          respond({ready: true, ok: false, error: "invalid_request"});
-          return;
-        }
-        // localStorage calls are synchronous: check and set happen in one component event turn.
-        if (window.localStorage.getItem(CONSENT_KEY) !== args.token) {
-          respond({ready: true, ok: false, error: "stale_or_revoked_consent"});
-          return;
-        }
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify({token: args.token, payload: args.payload}));
-        respond({ready: true, ok: true});
-      } else {
-        // Removing both records revokes every prior token. A later grant installs a new token.
-        window.localStorage.removeItem(STORAGE_KEY);
-        window.localStorage.removeItem(CONSENT_KEY);
-        respond({ready: true, ok: true});
-      }
-    } catch (error) {
-      respond({ready: true, ok: false, error: "storage_unavailable"});
+    // Fail closed: cross-tab consent fencing requires an origin-scoped lock.
+    if (!navigator.locks) {
+      respond({ready: true, ok: false, error: "web_locks_unavailable"});
+      return;
     }
+    await navigator.locks.request("taskpilot.v3.demo.persistence.lock", async () => {
+      try {
+        if (operation === "read") {
+          const raw = window.localStorage.getItem(STORAGE_KEY);
+          const token = window.localStorage.getItem(CONSENT_KEY);
+          const record = raw === null ? null : JSON.parse(raw);
+          const value = record && record.token === token && record.payload && typeof record.payload === "object"
+            ? record : null;
+          respond({ready: true, value});
+        } else if (operation === "grant") {
+          if (!validToken(args.token)) throw new Error("invalid_token");
+          window.localStorage.setItem(CONSENT_KEY, args.token);
+          respond({ready: true, ok: true});
+        } else if (operation === "write") {
+          if (!validToken(args.token) || !args.payload || typeof args.payload !== "object" || Array.isArray(args.payload)) {
+            respond({ready: true, ok: false, error: "invalid_request"});
+            return;
+          }
+          if (window.localStorage.getItem(CONSENT_KEY) !== args.token) {
+            respond({ready: true, ok: false, error: "stale_or_revoked_consent"});
+            return;
+          }
+          window.localStorage.setItem(STORAGE_KEY, JSON.stringify({token: args.token, payload: args.payload}));
+          respond({ready: true, ok: true});
+        } else {
+          // Removing both records invalidates every prior generation before another lock holder runs.
+          window.localStorage.removeItem(STORAGE_KEY);
+          window.localStorage.removeItem(CONSENT_KEY);
+          respond({ready: true, ok: true});
+        }
+      } catch (error) {
+        respond({ready: true, ok: false, error: "storage_unavailable"});
+      }
+    });
   }
   window.addEventListener("message", render);
   post("streamlit:componentReady", {apiVersion: 1});

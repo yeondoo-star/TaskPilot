@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from taskpilot.browser_storage import BrowserStorage
 from taskpilot.demo_persistence import STORAGE_KEY
 
@@ -77,6 +79,13 @@ def test_browser_storage_reports_unavailable_without_breaking_demo():
     assert storage.available is False
     assert storage.write({"schema_version": 1}, "token") is False
     assert storage.clear() is False
+
+
+def test_component_serializes_consent_operations_with_web_locks():
+    component_source = (Path(__file__).parents[1] / "taskpilot/local_storage_component/index.html").read_text()
+
+    assert 'navigator.locks.request("taskpilot.v3.demo.persistence.lock"' in component_source
+    assert "if (!navigator.locks)" in component_source
 
 
 def test_restricted_component_accepts_only_structured_taskpilot_responses():
