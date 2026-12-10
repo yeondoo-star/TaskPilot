@@ -98,6 +98,17 @@ def test_colloquial_half_day_duration_returns_a_complete_range_and_clean_task_na
     assert result["needs_confirmation"] is False
 
 
+def test_colloquial_duration_range_removes_trailing_degree_word_from_task_name():
+    result = parse_natural_task(
+        "내일까지 인프라 구성해야 하는데 빠르면 3시간 늦으면 6시간 정도 걸릴 것 같아",
+        reference_date=date(2026, 12, 10),
+    )
+
+    assert result["task_name"] == "인프라 구성"
+    assert result["estimated_hours"] == 3.0
+    assert result["estimated_max_hours"] == 6.0
+
+
 @pytest.mark.parametrize(
     ("text", "expected_minimum", "expected_maximum"),
     [

@@ -98,18 +98,27 @@ def available_work_hours(due_date: object, today: date, daily_capacity: float = 
     return hours
 
 
-def schedule_risk_score(maximum_hours: object, due_date: object, today: date) -> int:
+def schedule_risk_score(
+    maximum_hours: object,
+    due_date: object,
+    today: date,
+    *,
+    minimum_hours: object | None = None,
+    daily_capacity: float = 8.0,
+) -> int:
     """Score deadline capacity risk, reserving overdue handling for its own bonus."""
     due = pd.to_datetime(due_date).date()
     if due < today:
         return 0
-    available = available_work_hours(due, today)
+    available = available_work_hours(due, today, daily_capacity)
     maximum = float(maximum_hours)
-    if available <= 0 or maximum > available:
+    minimum = maximum if minimum_hours is None else float(minimum_hours)
+    average = (minimum + maximum) / 2
+    if minimum > available:
         return 3
-    if maximum >= available * 0.75:
+    if average > available:
         return 2
-    if maximum >= available * 0.5:
+    if maximum >= available:
         return 1
     return 0
 
@@ -140,7 +149,7 @@ def _empty_scored_tasks(tasks: pd.DataFrame) -> pd.DataFrame:
     return empty
 
 
-def _score_smart_tasks(tasks: pd.DataFrame, current_date: date) -> pd.DataFrame:
+def _score_smart_tasks(tasks: pd.DataFrame, current_date: date, daily_capacity: float) -> pd.DataFrame:
     """Calculate v3 scores for tasks already confirmed as recommendable."""
     ranked = tasks.copy()
     if ranked.empty:
@@ -175,11 +184,12 @@ def _score_smart_tasks(tasks: pd.DataFrame, current_date: date) -> pd.DataFrame:
         lambda task: impact_score(task["impact_level"], task["importance"]), axis=1
     ).astype("int64")
     ranked["schedule_available_hours"] = ranked["due_date"].apply(
-        lambda due: available_work_hours(due, current_date)
+        lambda due: available_work_hours(due, current_date, daily_capacity)
     ).astype(float)
     ranked["schedule_risk_score"] = ranked.apply(
         lambda task: schedule_risk_score(
-            task["estimated_max_hours"], task["due_date"], current_date
+            task["estimated_max_hours"], task["due_date"], current_date,
+            minimum_hours=task["estimated_hours"], daily_capacity=daily_capacity,
         ),
         axis=1,
     ).astype("int64")
@@ -202,6 +212,7 @@ def smart_recommendation_results(
     today: date | None = None,
     *,
     reference_tasks: pd.DataFrame | None = None,
+    daily_capacity: float = 8.0,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Return ranked tasks and excluded tasks with deterministic Korean reasons."""
     current_date = today or date.today()
@@ -237,7 +248,7 @@ def smart_recommendation_results(
             continue
         eligible_indexes.append(index)
 
-    ranked = _score_smart_tasks(candidates.loc[eligible_indexes].copy(), current_date)
+    ranked = _score_smart_tasks(candidates.loc[eligible_indexes].copy(), current_date, daily_capacity)
     excluded = candidates.loc[sorted(excluded_reasons)].copy()
     excluded["exclusion_reason"] = [excluded_reasons[index] for index in sorted(excluded_reasons)]
     return ranked, excluded.reset_index(drop=True)
@@ -248,9 +259,10 @@ def smart_rank_tasks(
     today: date | None = None,
     *,
     reference_tasks: pd.DataFrame | None = None,
+    daily_capacity: float = 8.0,
 ) -> pd.DataFrame:
     """Rank only incomplete tasks whose predecessors are complete."""
-    ranked, _ = smart_recommendation_results(tasks, today, reference_tasks=reference_tasks)
+    ranked, _ = smart_recommendation_results(tasks, today, reference_tasks=reference_tasks, daily_capacity=daily_capacity)
     return ranked
 
 
@@ -259,9 +271,10 @@ def smart_excluded_tasks(
     today: date | None = None,
     *,
     reference_tasks: pd.DataFrame | None = None,
+    daily_capacity: float = 8.0,
 ) -> pd.DataFrame:
     """Return completed or dependency-blocked tasks and their exclusion reasons."""
-    _, excluded = smart_recommendation_results(tasks, today, reference_tasks=reference_tasks)
+    _, excluded = smart_recommendation_results(tasks, today, reference_tasks=reference_tasks, daily_capacity=daily_capacity)
     return excluded
 
 

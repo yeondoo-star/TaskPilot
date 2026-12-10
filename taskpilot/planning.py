@@ -94,7 +94,7 @@ def generate_daily_plan(
         ).astype(float)
 
     ranked, recommendation_excluded = smart_recommendation_results(
-        valid_tasks, plan_date, reference_tasks=reference
+        valid_tasks, plan_date, reference_tasks=reference, daily_capacity=capacity
     )
     invalid_effort = _with_reason(source.loc[~valid_effort].copy(), INVALID_EFFORT_REASON)
 

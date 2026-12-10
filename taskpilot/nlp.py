@@ -53,6 +53,7 @@ def _clean_task_name(text: str, spans: list[tuple[int, int]]) -> str:
     pieces.append(text[cursor:])
     cleaned = " ".join("".join(pieces).split())
     cleaned = re.sub(r"\s*(?:해야\s*하는데|해야하는데|걸릴\s*것\s*같아|걸릴거같아)\s*", " ", cleaned)
+    cleaned = re.sub(r"\s*정도\s*$", "", cleaned)
     cleaned = " ".join(cleaned.split())
     return cleaned.strip(" ,.;:-")
 

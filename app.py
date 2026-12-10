@@ -23,7 +23,7 @@ from taskpilot.browser_storage import BrowserStorage
 from taskpilot.demo_store import DemoSessionStore, resolve_runtime_mode
 from taskpilot.nlp import kst_today as nlp_kst_today
 from taskpilot.nlp import parse_natural_task
-from taskpilot.planning import generate_daily_plan, kst_today
+from taskpilot.planning import default_available_hours, generate_daily_plan, kst_today
 from taskpilot.reports import (
     build_weekly_report_markdown,
     weekly_report_data,
@@ -351,6 +351,7 @@ with st.sidebar:
             st.rerun()
 
 all_tasks = load_tasks(DATA_PATH)
+st.session_state.setdefault("daily_capacity", default_available_hours(kst_today()))
 total_count = len(all_tasks)
 completed_count = int((all_tasks["status"] == COMPLETED_STATUS).sum()) if not all_tasks.empty else 0
 active_count = total_count - completed_count
@@ -397,10 +398,12 @@ with dashboard_tab:
     st.divider()
     top_left, top_right = st.columns((1.25, 1))
     smart_ranked_dashboard = smart_rank_tasks(
-        dashboard_tasks, reference_tasks=all_tasks
+        dashboard_tasks, reference_tasks=all_tasks,
+        daily_capacity=float(st.session_state["daily_capacity"]),
     )
     smart_excluded_dashboard = smart_excluded_tasks(
-        dashboard_tasks, reference_tasks=all_tasks
+        dashboard_tasks, reference_tasks=all_tasks,
+        daily_capacity=float(st.session_state["daily_capacity"]),
     )
     with top_left:
         st.header("오늘의 업무 TOP 3")
@@ -441,7 +444,7 @@ with dashboard_tab:
             st.markdown(f"**{task['task_name']}** — 추천 {int(task['smart_score'])}점{overdue_label}")
             st.caption(
                 f"프로젝트: {task['project']} · 담당: {task['assignee']} · 상태: {task['status']} · "
-                f"마감: {task['due_date'].date().isoformat()} · 예상: {task['estimated_hours']}시간 · "
+                f"마감: {task['due_date'].date().isoformat()} · 예상: {task['estimated_hours']}~{task.get('estimated_max_hours', task['estimated_hours'])}시간 · "
                 f"추천 이유: {explain_smart_recommendation(task)}"
             )
             st.divider()
@@ -513,9 +516,9 @@ with plan_tab:
             "오늘 사용 가능한 업무 시간",
             min_value=0.5,
             max_value=16.0,
-            value=8.0,
             step=0.5,
-            help="0.5~16시간 범위에서 0.5시간 단위로 입력합니다.",
+            key="daily_capacity",
+            help="0.5~16시간 범위에서 0.5시간 단위로 입력합니다. 이 값은 스마트 우선순위의 일정 위험 평가에도 적용됩니다.",
         )
         generate_plan = st.button("오늘 계획 생성", type="primary")
     with plan_right:
@@ -537,10 +540,14 @@ with plan_tab:
     else:
         if float(daily_plan["available_hours"]) != float(available_hours):
             st.warning("가용 시간이 변경되었습니다. ‘오늘 계획 생성’을 눌러 계획을 다시 계산하세요.")
-        metric_count, metric_total, metric_remaining = st.columns(3)
+        metric_count, metric_total, metric_remaining, metric_maximum = st.columns(4)
         metric_count.metric("계획 업무 수", f"{daily_plan['planned_count']}건")
-        metric_total.metric("전체 예상 소요시간", f"{daily_plan['total_hours']:.1f}시간")
+        metric_total.metric("평균 기준 계획 시간", f"{daily_plan['average_total_hours']:.1f}시간")
         metric_remaining.metric("잔여 시간", f"{daily_plan['remaining_hours']:.1f}시간")
+        metric_maximum.metric("최대 기준 초과 가능", f"{daily_plan['potential_maximum_overrun_hours']:.1f}시간")
+        st.caption(f"최소 합계 {daily_plan['minimum_total_hours']:.1f}시간 · 최대 합계 {daily_plan['maximum_total_hours']:.1f}시간")
+        if daily_plan["potential_maximum_overrun_hours"] > 0:
+            st.warning("최대 예상 시간 기준으로 가용 시간을 초과할 가능성이 있습니다.")
 
         st.subheader("계획에 포함된 업무")
         planned = daily_plan["planned"]
@@ -604,7 +611,7 @@ with tasks_tab:
                 auto_importance = task.get("auto_importance", "")
                 st.write(
                     f"마감일: {due.isoformat()} · 중요도: {int(task['importance'])}/5 ({importance_source}) · "
-                    f"예상: {task['estimated_hours']}시간"
+                    f"예상: {task['estimated_hours']}~{task.get('estimated_max_hours', task['estimated_hours'])}시간"
                 )
                 if importance_source == "자동 평가":
                     st.caption(
@@ -656,12 +663,20 @@ with tasks_tab:
                             f"저장 시 자동 산정 예정: {assessment['importance']}/5 · {assessment['reason']}"
                         )
                     edit_hours = st.number_input(
-                        "예상 소요 시간",
+                        "최소 예상 소요 시간",
                         min_value=0.5,
                         max_value=100.0,
                         value=float(task["estimated_hours"]),
                         step=0.5,
                         key=f"hours_{task_id}",
+                    )
+                    edit_max_hours = st.number_input(
+                        "최대 예상 소요 시간",
+                        min_value=0.5,
+                        max_value=100.0,
+                        value=float(task.get("estimated_max_hours", task["estimated_hours"])),
+                        step=0.5,
+                        key=f"max_hours_{task_id}",
                     )
                     edit_submitted = st.form_submit_button("수정 저장")
                 if edit_submitted:
@@ -678,6 +693,7 @@ with tasks_tab:
                             edit_due,
                             edit_override if edit_use_override else None,
                             edit_hours,
+                            estimated_max_hours=edit_max_hours,
                             project=edit_project,
                             assignee=edit_assignee,
                             status=edit_status,

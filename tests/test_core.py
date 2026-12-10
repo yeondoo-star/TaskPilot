@@ -113,10 +113,30 @@ def test_schedule_risk_uses_all_capacity_bands_and_does_not_bonus_overdue_work()
     today = date(2026, 12, 10)  # Thursday; deadline capacity is 8 hours.
 
     assert schedule_risk_score(9, "2026-12-10", today) == 3
-    assert schedule_risk_score(6, "2026-12-10", today) == 2
-    assert schedule_risk_score(4, "2026-12-10", today) == 1
-    assert schedule_risk_score(3, "2026-12-10", today) == 0
+    assert schedule_risk_score(8, "2026-12-10", today) == 1
+    assert schedule_risk_score(6, "2026-12-10", today) == 0
     assert schedule_risk_score(99, "2026-12-09", today) == 0
+
+
+def test_schedule_risk_uses_minimum_average_maximum_thresholds_and_selected_daily_capacity():
+    today = date(2026, 12, 10)
+
+    assert schedule_risk_score(6, "2026-12-10", today, minimum_hours=3, daily_capacity=5) == 1
+    assert schedule_risk_score(6, "2026-12-10", today, minimum_hours=6, daily_capacity=5) == 3
+    assert schedule_risk_score(6, "2026-12-10", today, minimum_hours=5, daily_capacity=5) == 2
+
+
+def test_smart_ranking_reuses_selected_daily_capacity_for_schedule_risk():
+    tasks = pd.DataFrame([{
+        "id": 1, "task_name": "범위 업무", "due_date": "2026-12-10", "importance": 3,
+        "estimated_hours": 3, "estimated_max_hours": 6, "completed": False,
+        "status": "대기", "predecessor_ids": "[]",
+    }])
+
+    ranked = smart_rank_tasks(tasks, today=date(2026, 12, 10), daily_capacity=5)
+
+    assert ranked.loc[0, "schedule_available_hours"] == 5.0
+    assert ranked.loc[0, "schedule_risk_score"] == 1
 
 
 def test_legacy_csv_is_migrated_without_losing_existing_task_values(tmp_path):
