@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 import secrets
 
@@ -52,6 +52,14 @@ STATUS_OPTIONS = ["대기", ACTIVE_STATUS, "검토 중", COMPLETED_STATUS]
 RUNTIME_MODE = resolve_runtime_mode()
 DEMO_MODE = RUNTIME_MODE == "demo"
 DEMO_STORAGE_LABEL = "현재 브라우저에 저장" if DEMO_MODE else "CSV에 저장"
+
+
+def format_kst_timestamp(value: object) -> str:
+    """Display persisted KST timestamps without changing their stored value."""
+    try:
+        return datetime.fromisoformat(str(value)).strftime("%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return "확인 중"
 
 st.set_page_config(page_title="TaskPilot v3.0", page_icon="✅", layout="wide")
 
@@ -192,8 +200,8 @@ if DEMO_MODE:
         st.header("데모 데이터 관리")
         if _demo_store.storage_consent:
             st.success("데이터 저장 상태: 저장 동의")
-            st.caption(f"마지막 업무 변경일: {_demo_store.last_mutation_at or '확인 중'} (KST)")
-            st.caption(f"데이터 만료일: {_demo_store.expires_at or '확인 중'} (KST)")
+            st.caption(f"마지막 업무 변경일: {format_kst_timestamp(_demo_store.last_mutation_at)} (KST)")
+            st.caption(f"데이터 만료일: {format_kst_timestamp(_demo_store.expires_at)} (KST)")
         else:
             st.warning("데이터 저장 상태: 임시 체험")
             st.caption("새로고침·브라우저 종료 후 데이터가 유지되지 않습니다.")
@@ -263,6 +271,7 @@ with st.sidebar:
             st.session_state["new_due_date"] = parsed["due_date"]
         if parsed["estimated_hours"] is not None:
             st.session_state["new_estimated_hours"] = parsed["estimated_hours"]
+            st.session_state["new_estimated_max_hours"] = parsed["estimated_max_hours"]
         st.rerun()
 
     natural_parse = st.session_state.get("natural_parse_result")
@@ -272,6 +281,12 @@ with st.sidebar:
             st.warning(" · ".join(natural_parse["warnings"]))
         if natural_parse["notes"]:
             st.info(" · ".join(natural_parse["notes"]))
+        if natural_parse["estimated_hours"] is not None:
+            st.info(
+                f"예상 소요 시간은 {natural_parse['estimated_hours']}~{natural_parse['estimated_max_hours']}시간입니다. "
+                f"기본 업무 시간은 {natural_parse['estimated_hours']}시간, 오늘 계획에는 평균 {natural_parse['average_estimated_hours']}시간, "
+                f"마감 위험 평가에는 최대 {natural_parse['estimated_max_hours']}시간을 적용합니다."
+            )
         preview = evaluate_importance(
             str(natural_parse["task_name"]),
             str(st.session_state.get("new_description", "")),
@@ -284,6 +299,7 @@ with st.sidebar:
     st.session_state.setdefault("new_task_name", "")
     st.session_state.setdefault("new_due_date", nlp_kst_today())
     st.session_state.setdefault("new_estimated_hours", 1.0)
+    st.session_state.setdefault("new_estimated_max_hours", 1.0)
     st.session_state.setdefault("new_description", "")
     with st.form("add_task_form", clear_on_submit=True):
         task_name = st.text_input("업무명", max_chars=100, placeholder="예: 주간 보고서 작성", key="new_task_name")
@@ -296,7 +312,7 @@ with st.sidebar:
             "최소 예상 소요 시간", min_value=0.5, max_value=100.0, step=0.5, key="new_estimated_hours"
         )
         estimated_max_hours = st.number_input(
-            "최대 예상 소요 시간", min_value=0.5, max_value=100.0, step=0.5, value=estimated_hours, key="new_estimated_max_hours"
+            "최대 예상 소요 시간", min_value=0.5, max_value=100.0, step=0.5, key="new_estimated_max_hours"
         )
         description = st.text_area("업무 설명", max_chars=1000, placeholder="업무의 목적·범위·완료 기준을 입력하세요.", key="new_description")
         predecessor_text = st.text_input("선행 업무 ID", placeholder="쉼표로 구분, 예: 1, 3", key="new_predecessor_ids")
