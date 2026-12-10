@@ -174,12 +174,15 @@
 
 ## 최종 고도화 — 공개 데모 브라우저 저장·동의·TTL
 
-- 작업 브랜치: `feature/demo-browser-persistence`; `main` 및 Public 저장소 설정은 변경하지 않음
-- 브라우저 저장은 `streamlit-js-eval==1.0.0` 컴포넌트를 통해 TaskPilot 전용 키만 사용하며, 공개 데모에서는 서버 CSV를 읽거나 쓰지 않음
-- 명시 동의 전에는 `st.session_state` 임시 체험만 사용; 동의 후에는 스키마 버전·입력 길이·필수 열·ID·날짜·TTL을 검증한 데이터만 복원
-- TTL은 KST 기준 실제 업무/프로젝트 변경·초기화 시에만 7일 연장하며, 조회·새로고침은 연장하지 않음
-- 손상·스키마 불일치 데이터는 임시 체험으로 안전 전환하고, 만료 데이터는 합성 초기 데이터로 재생성해 안내함
-- 브라우저 종료 중 물리적 자동 삭제는 브라우저 Local Storage의 기술적 한계상 보장할 수 없으며, 다음 접속 시 TTL을 검사·초기화함
-- 실제 UI 확인: 공개 데모에서 동의 화면, 저장 동의 상태·KST 변경/만료 시각, 데이터 관리 UI를 확인했고 새로고침 후 동의 상태와 데이터가 복원됨
-- 자동 검증: 기존 69건을 유지하고 persistence/storage 신규 10건을 더해 전체 `79 passed` 확인
+- 초기 작업 브랜치: `feature/demo-browser-persistence`; 이력은 보존한다.
+- 교체 브랜치: `feature/restricted-local-storage-component`; `streamlit-js-eval` 의존성을 제거하고, Streamlit 공식 `components.declare_component(path=...)` 방식의 자체 정적 컴포넌트를 사용한다.
+- 컴포넌트는 프로젝트 내부 HTML/JavaScript 한 파일과 Python wrapper로 구성하며, 외부 라이브러리·CDN·`eval()`·`new Function()`·임의 JavaScript 실행 API를 사용하지 않는다.
+- 허용 동작은 고정 TaskPilot 키의 `read`/`write`/`remove`뿐이다. 공개 데모는 서버 CSV를 읽거나 쓰지 않는다.
+- 명시 동의 전에는 `st.session_state` 임시 체험만 사용; 동의 후에는 스키마 버전·입력 길이·필수 열·ID·날짜·TTL을 검증한 데이터만 복원한다.
+- TTL은 KST 기준 실제 업무/프로젝트 변경·초기화 시에만 7일 연장하며, 조회·새로고침은 연장하지 않는다.
+- 손상·스키마 불일치 데이터는 임시 체험으로 안전 전환하고, 만료 데이터는 합성 초기 데이터로 재생성해 안내한다.
+- 브라우저 종료 중 물리적 자동 삭제는 브라우저 Local Storage의 기술적 한계상 보장할 수 없으며, 다음 접속 시 TTL을 검사·초기화한다.
+- 실제 UI 확인: 공개 데모에서 자체 iframe 컴포넌트, 동의 화면, 저장 동의 상태·KST 변경/만료 시각, 데이터 관리 UI를 확인했고 새로고침 후 동의 상태와 데이터가 복원됨.
+- 자동 검증: 전체 `80 passed`; 문법 컴파일·`pip check`·diff whitespace 검사 통과.
+- 제한: Local Storage는 origin 단위 저장소이므로 같은 origin의 동시 편집은 last-write-wins가 될 수 있다. Hermes Browser 제약으로 일반/시크릿 및 다중 탭의 독립 실제 브라우저 검증은 미수행이다.
 

@@ -47,3 +47,27 @@ def test_browser_storage_reports_unavailable_without_breaking_demo():
     assert storage.available is False
     assert storage.write({"schema_version": 1}) is False
     assert storage.clear() is False
+
+
+def test_restricted_component_accepts_only_structured_taskpilot_responses():
+    responses = iter(
+        [
+            {"ready": True, "value": {"schema_version": 1}},
+            {"ready": True, "ok": True},
+            {"ready": True, "ok": True},
+        ]
+    )
+    calls: list[dict[str, object]] = []
+
+    def component(**kwargs):
+        calls.append(kwargs)
+        return next(responses)
+
+    storage = BrowserStorage(component=component)
+
+    assert storage.read() == {"schema_version": 1}
+    assert storage.read_complete is True
+    assert storage.write({"schema_version": 1}) is True
+    assert storage.clear() is True
+    assert [call["operation"] for call in calls] == ["read", "write", "remove"]
+    assert all("expression" not in call for call in calls)

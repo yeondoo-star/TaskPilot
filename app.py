@@ -71,9 +71,22 @@ if DEMO_MODE:
                 st.session_state["demo_browser_storage_pending_write"] = _demo_store.browser_payload() or {}
             elif _hydrate_status == "invalid":
                 st.session_state["demo_storage_notice"] = "브라우저 저장 데이터를 안전하게 복원할 수 없어 임시 체험 모드로 전환했습니다."
-                _browser_storage.clear()
+                st.session_state["demo_browser_storage_pending_remove"] = True
         else:
             st.session_state["demo_browser_storage_hydrated"] = True
+
+    _pending_remove = st.session_state.get("demo_browser_storage_pending_remove")
+    if _pending_remove:
+        _remove_result = _browser_storage.clear()
+        if _remove_result is None:
+            st.stop()
+        st.session_state.pop("demo_browser_storage_pending_remove", None)
+        if _remove_result is True:
+            _demo_store.revoke_storage_consent()
+            st.session_state["demo_storage_notice"] = "TaskPilot의 브라우저 저장 데이터를 삭제하고 임시 체험으로 전환했습니다."
+        else:
+            st.session_state["demo_storage_notice"] = "브라우저 저장 데이터를 삭제하지 못했습니다. 브라우저 설정을 확인하세요."
+        st.rerun()
 
     _pending_payload = st.session_state.get("demo_browser_storage_pending_write")
     if isinstance(_pending_payload, dict):
@@ -175,11 +188,7 @@ if DEMO_MODE:
         if _demo_store.storage_consent:
             revoke_confirmed = st.checkbox("브라우저 저장 동의를 철회하고 데이터를 삭제하는 것을 확인했습니다.", key="demo_revoke_confirm")
             if st.button("데이터 저장 동의 철회", disabled=not revoke_confirmed):
-                if _browser_storage.clear():
-                    _demo_store.revoke_storage_consent()
-                    st.session_state["demo_storage_notice"] = "TaskPilot의 브라우저 저장 데이터를 삭제하고 임시 체험으로 전환했습니다."
-                else:
-                    st.error("브라우저 저장 데이터를 삭제하지 못했습니다. 브라우저 설정을 확인하세요.")
+                st.session_state["demo_browser_storage_pending_remove"] = True
                 st.rerun()
         elif st.button("임시 체험 데이터를 이 브라우저에 저장하기"):
             _demo_store.grant_storage_consent()
