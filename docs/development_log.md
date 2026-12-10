@@ -183,6 +183,9 @@
 - 손상·스키마 불일치 데이터는 임시 체험으로 안전 전환하고, 만료 데이터는 합성 초기 데이터로 재생성해 안내한다.
 - 브라우저 종료 중 물리적 자동 삭제는 브라우저 Local Storage의 기술적 한계상 보장할 수 없으며, 다음 접속 시 TTL을 검사·초기화한다.
 - 실제 UI 확인: 공개 데모에서 자체 iframe 컴포넌트, 동의 화면, 저장 동의 상태·KST 변경/만료 시각, 데이터 관리 UI를 확인했고 새로고침 후 동의 상태와 데이터가 복원됨.
-- 자동 검증: 전체 `80 passed`; 문법 컴파일·`pip check`·diff whitespace 검사 통과.
-- 제한: Local Storage는 origin 단위 저장소이므로 같은 origin의 동시 편집은 last-write-wins가 될 수 있다. Hermes Browser 제약으로 일반/시크릿 및 다중 탭의 독립 실제 브라우저 검증은 미수행이다.
+- 자동 검증: 전체 `82 passed`; 문법 컴파일·`pip check`·diff whitespace 검사 통과.
+- 동의 세대 토큰: 명시 동의마다 새 무작위 토큰을 생성해 TaskPilot 전용 consent 메타키에만 유지한다. 저장은 동기적인 Local Storage event turn 안에서 현재 메타 토큰과 요청 토큰을 비교한 후에만 수행한다. 철회는 payload와 메타키를 함께 삭제하므로, 이전 탭의 지연 write와 재동의 전 토큰은 거부된다.
+- 메타데이터는 무작위 토큰만 포함하며 개인정보·업무 데이터는 포함하지 않는다. 동의 철회 시 업무 데이터와 함께 즉시 삭제되고, 재동의 시 새 토큰으로 교체된다.
+- 다중 탭 자동 검증: 공유 브라우저 저장소 모델에서 철회 후 구 토큰 write 거부, 재동의 후 구 토큰 write 거부, 현 토큰 write 성공을 검증했다. Local Storage API는 단일 JavaScript event turn 내 동기 호출이므로 check-and-set 사이에 다른 storage 작업이 끼어들지 않는다.
+- 제한: Local Storage는 origin 단위 저장소이므로 현재 유효 토큰을 가진 두 탭의 동시 편집은 last-write-wins가 될 수 있다. Hermes Browser 제약으로 일반/시크릿 및 두 독립 탭의 실제 동시 조작 검증은 미수행이다.
 

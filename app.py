@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 from pathlib import Path
+import secrets
 
 import pandas as pd
 import streamlit as st
@@ -64,6 +65,7 @@ if DEMO_MODE:
         st.stop()
     if not st.session_state.get("demo_browser_storage_hydrated"):
         if _browser_payload is not None:
+            st.session_state["demo_browser_storage_token"] = _browser_storage.active_token
             _hydrate_status = _demo_store.hydrate_browser_payload(_browser_payload)
             st.session_state["demo_browser_storage_hydrated"] = True
             if _hydrate_status == "expired":
@@ -83,14 +85,29 @@ if DEMO_MODE:
         st.session_state.pop("demo_browser_storage_pending_remove", None)
         if _remove_result is True:
             _demo_store.revoke_storage_consent()
+            st.session_state.pop("demo_browser_storage_token", None)
             st.session_state["demo_storage_notice"] = "TaskPilot의 브라우저 저장 데이터를 삭제하고 임시 체험으로 전환했습니다."
         else:
             st.session_state["demo_storage_notice"] = "브라우저 저장 데이터를 삭제하지 못했습니다. 브라우저 설정을 확인하세요."
         st.rerun()
 
+    _pending_grant = st.session_state.get("demo_browser_storage_pending_grant")
+    if isinstance(_pending_grant, str):
+        _grant_result = _browser_storage.grant(_pending_grant)
+        if _grant_result is None:
+            st.stop()
+        st.session_state.pop("demo_browser_storage_pending_grant", None)
+        if _grant_result is False:
+            _demo_store.revoke_storage_consent()
+            st.session_state.pop("demo_browser_storage_token", None)
+            st.session_state.pop("demo_browser_storage_pending_write", None)
+            st.session_state["demo_storage_notice"] = "브라우저 저장을 사용할 수 없어 현재 세션에서만 임시로 체험합니다."
+        st.rerun()
+
     _pending_payload = st.session_state.get("demo_browser_storage_pending_write")
     if isinstance(_pending_payload, dict):
-        _write_result = _browser_storage.write(_pending_payload)
+        _consent_token = st.session_state.get("demo_browser_storage_token")
+        _write_result = _browser_storage.write(_pending_payload, _consent_token) if isinstance(_consent_token, str) else False
         if _write_result is None:
             st.stop()
         if _write_result is False:
@@ -104,7 +121,7 @@ if DEMO_MODE:
 
     def _persist_demo_change() -> None:
         payload = _demo_store.browser_payload()
-        if payload is not None:
+        if payload is not None and isinstance(st.session_state.get("demo_browser_storage_token"), str):
             st.session_state["demo_browser_storage_pending_write"] = payload
 
     def load_tasks(_path): return _demo_store.load_tasks()
@@ -158,7 +175,10 @@ if DEMO_MODE:
         )
         accept, temporary = st.columns(2)
         if accept.button("데이터 저장에 동의하고 시작하기", type="primary"):
+            _consent_token = secrets.token_urlsafe(32)
             _demo_store.grant_storage_consent()
+            st.session_state["demo_browser_storage_token"] = _consent_token
+            st.session_state["demo_browser_storage_pending_grant"] = _consent_token
             st.session_state["demo_browser_storage_pending_write"] = _demo_store.browser_payload() or {}
             st.rerun()
         if temporary.button("저장하지 않고 체험하기"):
@@ -191,7 +211,10 @@ if DEMO_MODE:
                 st.session_state["demo_browser_storage_pending_remove"] = True
                 st.rerun()
         elif st.button("임시 체험 데이터를 이 브라우저에 저장하기"):
+            _consent_token = secrets.token_urlsafe(32)
             _demo_store.grant_storage_consent()
+            st.session_state["demo_browser_storage_token"] = _consent_token
+            st.session_state["demo_browser_storage_pending_grant"] = _consent_token
             st.session_state["demo_browser_storage_pending_write"] = _demo_store.browser_payload() or {}
             st.rerun()
 

@@ -12,8 +12,10 @@ _COMPONENT = components.declare_component(
 )
 
 
-def taskpilot_local_storage(*, operation: str, payload: dict[str, object] | None = None, key: str) -> Any:
-    """Run one fixed storage operation; no arbitrary JavaScript is accepted."""
-    if operation not in {"read", "write", "remove"}:
+def taskpilot_local_storage(
+    *, operation: str, payload: dict[str, object] | None = None, token: str | None = None, key: str
+) -> Any:
+    """Run fixed storage operations; arbitrary JavaScript is never accepted."""
+    if operation not in {"read", "write", "remove", "grant"}:
         raise ValueError("허용되지 않은 브라우저 저장 작업입니다.")
-    return _COMPONENT(operation=operation, payload=payload, key=key, default=None)
+    return _COMPONENT(operation=operation, payload=payload, token=token, key=key, default=None)
