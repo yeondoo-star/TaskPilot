@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import shutil
+from datetime import date, timedelta
 from pathlib import Path
 
 
@@ -12,6 +14,29 @@ SAMPLE_FILES = {
     "sample_tasks.csv": "tasks.csv",
     "sample_projects.csv": "projects.csv",
 }
+
+
+def _copy_task_sample_with_dates(source: Path, destination: Path, *, today: date | None = None) -> None:
+    """Copy the public task sample and materialize local CSV due dates from offsets."""
+    reference_date = today or date.today()
+    with source.open(encoding="utf-8", newline="") as input_file:
+        reader = csv.DictReader(input_file)
+        fieldnames = reader.fieldnames
+        if not fieldnames:
+            raise ValueError("합성 업무 샘플의 헤더가 없습니다.")
+        rows = []
+        for row in reader:
+            if not str(row.get("due_date", "")).strip():
+                try:
+                    offset = int(str(row["due_offset_days"]).strip())
+                except (KeyError, TypeError, ValueError) as error:
+                    raise ValueError("합성 업무 샘플의 due_offset_days 값이 올바르지 않습니다.") from error
+                row["due_date"] = (reference_date + timedelta(days=offset)).isoformat()
+            rows.append(row)
+    with destination.open("w", encoding="utf-8", newline="") as output_file:
+        writer = csv.DictWriter(output_file, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
 
 
 def initialize_sample_data(target_dir: Path, *, force: bool = False) -> list[Path]:
@@ -27,7 +52,10 @@ def initialize_sample_data(target_dir: Path, *, force: bool = False) -> list[Pat
     for source_name, destination_name in SAMPLE_FILES.items():
         source = ROOT / "data" / source_name
         destination = target_dir / destination_name
-        shutil.copyfile(source, destination)
+        if source_name == "sample_tasks.csv":
+            _copy_task_sample_with_dates(source, destination)
+        else:
+            shutil.copyfile(source, destination)
         copied.append(destination)
     return copied
 

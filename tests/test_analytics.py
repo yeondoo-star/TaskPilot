@@ -8,6 +8,7 @@ from taskpilot.analytics import (
     deadline_buckets,
     project_progress,
 )
+from taskpilot.storage import filter_tasks
 
 
 def sample_tasks() -> pd.DataFrame:
@@ -45,6 +46,13 @@ def test_dashboard_metrics_project_progress_and_deadlines_are_accurate():
     assert deadlines["today"]["task_name"].tolist() == ["Today"]
     assert deadlines["within_three_days"]["task_name"].tolist() == ["Soon"]
     assert deadlines["overdue"]["task_name"].tolist() == ["Overdue"]
+
+
+def test_dashboard_handles_blank_due_dates_after_app_filtering():
+    tasks = sample_tasks()
+    tasks["due_date"] = ""
+
+    assert dashboard_summary(filter_tasks(tasks), date(2026, 11, 4))["overdue"] == 0
 
 
 def test_assignee_workload_and_empty_task_data_are_safe():
