@@ -21,7 +21,9 @@ def _prepared(tasks: pd.DataFrame) -> pd.DataFrame:
     prepared = tasks.copy()
     if prepared.empty:
         return prepared
-    prepared["due_date"] = pd.to_datetime(prepared["due_date"], errors="raise").dt.date
+    prepared["due_date"] = pd.to_datetime(
+        prepared["due_date"], errors="raise"
+    ).dt.date.astype("object")
     prepared["estimated_hours"] = pd.to_numeric(
         prepared["estimated_hours"], errors="raise"
     ).astype(float)
