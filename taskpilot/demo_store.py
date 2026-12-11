@@ -216,7 +216,7 @@ class DemoSessionStore:
         status = _validate_status(kwargs.get("status", tasks.loc[match, "status"].iloc[0]))
         predecessors = validate_predecessors(tasks, task_id, kwargs.get("predecessor_ids", tasks.loc[match, "predecessor_ids"].iloc[0]))
         impact, impact_source = _automatic_impact_values(name, description)
-        values = {"task_name": name, "due_date": due_text, "importance": score, "estimated_hours": hours, "estimated_max_hours": max_hours, "project": _text_or_default(kwargs.get("project"), "미분류"), "assignee": _text_or_default(kwargs.get("assignee"), "미지정"), "status": status, "completed": status == "완료", "description": description, "auto_importance": str(auto), "importance_method": method, "importance_reason": reason, "importance_source": source, "impact_level": impact, "impact_source": impact_source, "predecessor_ids": serialize_predecessor_ids(predecessors), "updated_at": self._now().replace(tzinfo=None).isoformat(timespec="seconds")}
+        values = {"task_name": name, "due_date": due_text, "importance": score, "estimated_hours": hours, "estimated_max_hours": max_hours, "project": _text_or_default(kwargs.get("project"), "미분류"), "assignee": _text_or_default(kwargs.get("assignee"), "미지정"), "status": status, "completed": status == "완료", "description": description, "auto_importance": auto, "importance_method": method, "importance_reason": reason, "importance_source": source, "impact_level": impact, "impact_source": impact_source, "predecessor_ids": serialize_predecessor_ids(predecessors), "updated_at": self._now().replace(tzinfo=None).isoformat(timespec="seconds")}
         for key, value in values.items():
             tasks.loc[match, key] = value
         self._save_tasks(tasks)

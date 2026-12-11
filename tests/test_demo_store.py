@@ -63,6 +63,23 @@ def test_consent_controls_browser_payload_and_task_mutation_refreshes_its_ttl():
     assert changed["last_mutation_at"] == "2026-12-11T10:00:00+09:00"
 
 
+def test_demo_task_update_preserves_numeric_auto_importance_and_duration_range():
+    store = DemoSessionStore({}, today=date(2026, 12, 10))
+    created = store.add_task(
+        "범위 수정 업무", date(2026, 12, 12), estimated_hours=3, estimated_max_hours=6
+    )
+
+    store.update_task(
+        created["id"], "범위 수정 업무", date(2026, 12, 12), None,
+        estimated_hours=4, estimated_max_hours=8,
+    )
+
+    updated = store.load_tasks().loc[lambda frame: frame["id"] == created["id"]].iloc[0]
+    assert updated["estimated_hours"] == 4.0
+    assert updated["estimated_max_hours"] == 8.0
+    assert int(updated["auto_importance"]) == 2
+
+
 def test_browser_payload_hydrates_only_after_consent_and_expired_data_resets():
     source_state: dict[str, object] = {}
     source = DemoSessionStore(source_state, today=date(2026, 12, 10), now=lambda: datetime(2026, 12, 10, 9, tzinfo=KST))

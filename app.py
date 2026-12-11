@@ -301,6 +301,15 @@ with st.sidebar:
     st.session_state.setdefault("new_estimated_hours", 1.0)
     st.session_state.setdefault("new_estimated_max_hours", 1.0)
     st.session_state.setdefault("new_description", "")
+    estimated_hours = st.number_input(
+        "최소 예상 소요 시간", min_value=0.5, max_value=100.0, step=0.5, key="new_estimated_hours"
+    )
+    estimated_max_hours = st.number_input(
+        "최대 예상 소요 시간", min_value=0.5, max_value=100.0, step=0.5, key="new_estimated_max_hours"
+    )
+    st.caption(
+        f"평균 예상 소요 시간: {(float(estimated_hours) + float(estimated_max_hours)) / 2:.1f}시간 · 오늘 업무 계획 배정에 적용됩니다."
+    )
     with st.form("add_task_form", clear_on_submit=True):
         task_name = st.text_input("업무명", max_chars=100, placeholder="예: 주간 보고서 작성", key="new_task_name")
         project = st.selectbox("프로젝트", project_names, key="new_project")
@@ -308,12 +317,6 @@ with st.sidebar:
         assignee_input = st.text_input("담당자", value=DEFAULT_ASSIGNEE, max_chars=50, key="new_assignee")
         status = st.selectbox("상태", STATUS_OPTIONS, index=0, key="new_status")
         due_date = st.date_input("마감일", key="new_due_date")
-        estimated_hours = st.number_input(
-            "최소 예상 소요 시간", min_value=0.5, max_value=100.0, step=0.5, key="new_estimated_hours"
-        )
-        estimated_max_hours = st.number_input(
-            "최대 예상 소요 시간", min_value=0.5, max_value=100.0, step=0.5, key="new_estimated_max_hours"
-        )
         description = st.text_area("업무 설명", max_chars=1000, placeholder="업무의 목적·범위·완료 기준을 입력하세요.", key="new_description")
         predecessor_text = st.text_input("선행 업무 ID", placeholder="쉼표로 구분, 예: 1, 3", key="new_predecessor_ids")
         requires_confirmation = bool(natural_parse and natural_parse["needs_confirmation"])
@@ -629,6 +632,25 @@ with tasks_tab:
                 current_project_index = project_names.index(task["project"]) if task["project"] in project_names else 0
                 current_status_index = STATUS_OPTIONS.index(task["status"])
                 edit_assignee_options = ["직접 입력"] + assignee_names
+                edit_hours = st.number_input(
+                    "최소 예상 소요 시간",
+                    min_value=0.5,
+                    max_value=100.0,
+                    value=float(task["estimated_hours"]),
+                    step=0.5,
+                    key=f"hours_{task_id}",
+                )
+                edit_max_hours = st.number_input(
+                    "최대 예상 소요 시간",
+                    min_value=0.5,
+                    max_value=100.0,
+                    value=float(task.get("estimated_max_hours", task["estimated_hours"])),
+                    step=0.5,
+                    key=f"max_hours_{task_id}",
+                )
+                st.caption(
+                    f"평균 예상 소요 시간: {(float(edit_hours) + float(edit_max_hours)) / 2:.1f}시간 · 오늘 업무 계획 배정에 적용됩니다."
+                )
                 with st.form(f"edit_task_{task_id}"):
                     edit_name = st.text_input("업무명", value=task["task_name"], key=f"name_{task_id}")
                     edit_project = st.selectbox(
@@ -662,22 +684,6 @@ with tasks_tab:
                         st.caption(
                             f"저장 시 자동 산정 예정: {assessment['importance']}/5 · {assessment['reason']}"
                         )
-                    edit_hours = st.number_input(
-                        "최소 예상 소요 시간",
-                        min_value=0.5,
-                        max_value=100.0,
-                        value=float(task["estimated_hours"]),
-                        step=0.5,
-                        key=f"hours_{task_id}",
-                    )
-                    edit_max_hours = st.number_input(
-                        "최대 예상 소요 시간",
-                        min_value=0.5,
-                        max_value=100.0,
-                        value=float(task.get("estimated_max_hours", task["estimated_hours"])),
-                        step=0.5,
-                        key=f"max_hours_{task_id}",
-                    )
                     edit_submitted = st.form_submit_button("수정 저장")
                 if edit_submitted:
                     edit_assignee = (
