@@ -10,7 +10,12 @@ import pandas as pd
 from taskpilot.core import smart_recommendation_results
 
 KST = ZoneInfo("Asia/Seoul")
-PLAN_COLUMNS = ("planned_order", "cumulative_hours", "remaining_hours")
+PLAN_COLUMNS = (
+    "estimated_average_hours",
+    "planned_order",
+    "cumulative_hours",
+    "remaining_hours",
+)
 INVALID_EFFORT_REASON = "예상 소요시간이 유효하지 않아 계획에서 제외"
 
 
@@ -30,6 +35,11 @@ def validate_available_hours(available_hours: object) -> float:
     return hours
 
 
+def default_available_hours(plan_date: date) -> float:
+    """Return the default daily capacity for a KST calendar date."""
+    return 8.0 if plan_date.weekday() < 5 else 0.0
+
+
 def _empty_planned(tasks: pd.DataFrame) -> pd.DataFrame:
     empty = tasks.iloc[0:0].copy()
     for column in PLAN_COLUMNS:
@@ -45,7 +55,7 @@ def _with_reason(tasks: pd.DataFrame, reason: str) -> pd.DataFrame:
 
 def generate_daily_plan(
     tasks: pd.DataFrame,
-    available_hours: object = 8.0,
+    available_hours: object | None = None,
     *,
     today: date | None = None,
     reference_tasks: pd.DataFrame | None = None,
@@ -53,11 +63,15 @@ def generate_daily_plan(
     """Build an explainable plan without mutating input tasks or persistent data.
 
     Eligible tasks are first ordered by the v3 smart recommendation rule. The
-    planner then selects each task only when its estimated effort fits in the
-    remaining time, continuing after tasks that do not fit.
+    planner selects work by the average of its minimum and maximum durations,
+    continuing after tasks that do not fit in the remaining time.
     """
-    capacity = validate_available_hours(available_hours)
     plan_date = today or kst_today()
+    capacity = (
+        default_available_hours(plan_date)
+        if available_hours is None
+        else validate_available_hours(available_hours)
+    )
     source = tasks.copy(deep=True).reset_index(drop=True)
     reference = reference_tasks.copy(deep=True) if reference_tasks is not None else source.copy(deep=True)
 
@@ -69,9 +83,18 @@ def generate_daily_plan(
     valid_tasks = source.loc[valid_effort].copy()
     if not valid_tasks.empty:
         valid_tasks["estimated_hours"] = effort_values.loc[valid_effort].astype(float)
+        if "estimated_max_hours" not in source.columns:
+            maximum_values = effort_values
+        else:
+            maximum_values = pd.to_numeric(source["estimated_max_hours"], errors="coerce")
+            maximum_values = maximum_values.fillna(effort_values)
+        valid_tasks["estimated_max_hours"] = maximum_values.loc[valid_effort].astype(float)
+        valid_tasks["estimated_average_hours"] = (
+            (valid_tasks["estimated_hours"] + valid_tasks["estimated_max_hours"]) / 2
+        ).astype(float)
 
     ranked, recommendation_excluded = smart_recommendation_results(
-        valid_tasks, plan_date, reference_tasks=reference
+        valid_tasks, plan_date, reference_tasks=reference, daily_capacity=capacity
     )
     invalid_effort = _with_reason(source.loc[~valid_effort].copy(), INVALID_EFFORT_REASON)
 
@@ -79,7 +102,7 @@ def generate_daily_plan(
     planned_rows: list[dict[str, object]] = []
     capacity_excluded_rows: list[dict[str, object]] = []
     for _, task in ranked.iterrows():
-        effort = float(task["estimated_hours"])
+        effort = float(task["estimated_average_hours"])
         if effort <= remaining + 1e-9:
             cumulative = capacity - remaining + effort
             row = task.to_dict()
@@ -91,7 +114,7 @@ def generate_daily_plan(
         else:
             row = task.to_dict()
             row["exclusion_reason"] = (
-                f"남은 시간 {remaining:.1f}시간보다 예상 소요시간 {effort:.1f}시간이 길어 계획에서 제외"
+                f"남은 시간 {remaining:.1f}시간보다 평균 예상 소요시간 {effort:.1f}시간이 길어 계획에서 제외"
             )
             capacity_excluded_rows.append(row)
 
@@ -106,13 +129,20 @@ def generate_daily_plan(
         ignore_index=True,
         sort=False,
     )
-    total_hours = round(capacity - remaining, 1)
+    minimum_total_hours = round(float(planned.get("estimated_hours", pd.Series(dtype=float)).sum()), 1)
+    maximum_total_hours = round(float(planned.get("estimated_max_hours", pd.Series(dtype=float)).sum()), 1)
+    average_total_hours = round(float(planned.get("estimated_average_hours", pd.Series(dtype=float)).sum()), 1)
+    potential_maximum_overrun_hours = round(max(0.0, maximum_total_hours - capacity), 1)
     return {
         "plan_date": plan_date,
         "available_hours": capacity,
         "planned": planned,
         "excluded": excluded,
         "planned_count": len(planned),
-        "total_hours": total_hours,
+        "total_hours": average_total_hours,
+        "minimum_total_hours": minimum_total_hours,
+        "maximum_total_hours": maximum_total_hours,
+        "average_total_hours": average_total_hours,
+        "potential_maximum_overrun_hours": potential_maximum_overrun_hours,
         "remaining_hours": round(remaining, 1),
     }

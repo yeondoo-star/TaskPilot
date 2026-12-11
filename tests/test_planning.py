@@ -18,6 +18,7 @@ def _task(
     importance: int = 3,
     due_date: str = "2026-12-15",
     estimated_hours: object = 1.0,
+    estimated_max_hours: object | None = None,
     status: str = "대기",
     completed: bool = False,
     impact_level: str = "미확인",
@@ -30,6 +31,7 @@ def _task(
         "due_date": due_date,
         "importance": importance,
         "estimated_hours": estimated_hours,
+        **({"estimated_max_hours": estimated_max_hours} if estimated_max_hours is not None else {}),
         "completed": completed,
         "status": status,
         "impact_level": impact_level,
@@ -130,3 +132,29 @@ def test_plan_handles_all_completed_no_fit_and_invalid_effort_without_crashing()
 def test_plan_rejects_time_outside_half_hour_range(available_hours):
     with pytest.raises(ValueError, match="0.5~16"):
         generate_daily_plan(pd.DataFrame(), available_hours, today=TODAY)
+
+
+def test_plan_uses_average_duration_and_reports_range_totals_and_maximum_overrun():
+    tasks = pd.DataFrame([_task(1, "범위 업무", estimated_hours=2, estimated_max_hours=6)])
+
+    plan = generate_daily_plan(tasks, 4.0, today=TODAY)
+
+    assert plan["planned"]["estimated_average_hours"].tolist() == [4.0]
+    assert plan["planned"]["cumulative_hours"].tolist() == [4.0]
+    assert plan["minimum_total_hours"] == 2.0
+    assert plan["maximum_total_hours"] == 6.0
+    assert plan["average_total_hours"] == 4.0
+    assert plan["total_hours"] == 4.0
+    assert plan["potential_maximum_overrun_hours"] == 2.0
+
+
+def test_default_plan_capacity_is_eight_hours_on_weekdays_and_zero_on_weekends():
+    tasks = pd.DataFrame([_task(1, "업무", estimated_hours=1)])
+
+    weekday_plan = generate_daily_plan(tasks, today=date(2026, 12, 10))
+    weekend_plan = generate_daily_plan(tasks, today=date(2026, 12, 12))
+
+    assert weekday_plan["available_hours"] == 8.0
+    assert weekday_plan["planned_count"] == 1
+    assert weekend_plan["available_hours"] == 0.0
+    assert weekend_plan["planned"].empty

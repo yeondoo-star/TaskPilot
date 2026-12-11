@@ -85,6 +85,72 @@ def test_half_day_is_converted_to_four_hours_with_note():
     assert "반나절을 4시간" in " ".join(result["notes"])
 
 
+def test_colloquial_half_day_duration_returns_a_complete_range_and_clean_task_name():
+    result = parse_natural_task(
+        "내일까지 인프라 구성 해야하는데 반나절 걸릴거같아",
+        reference_date=date(2026, 12, 10),
+    )
+
+    assert result["task_name"] == "인프라 구성"
+    assert result["estimated_hours"] == 4.0
+    assert result["estimated_max_hours"] == 4.0
+    assert result["average_estimated_hours"] == 4.0
+    assert result["needs_confirmation"] is False
+
+
+def test_colloquial_duration_range_removes_trailing_degree_word_from_task_name():
+    result = parse_natural_task(
+        "내일까지 인프라 구성해야 하는데 빠르면 3시간 늦으면 6시간 정도 걸릴 것 같아",
+        reference_date=date(2026, 12, 10),
+    )
+
+    assert result["task_name"] == "인프라 구성"
+    assert result["estimated_hours"] == 3.0
+    assert result["estimated_max_hours"] == 6.0
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_minimum", "expected_maximum"),
+    [
+        ("내일 서버 배포 빠르면 두 시간 늦으면 세 시간", 2.0, 3.0),
+        ("내일 서버 배포 최소 2시간 최대 4시간", 2.0, 4.0),
+        ("내일 API 설계 2~4시간", 2.0, 4.0),
+        ("내일 API 설계 2시간에서 4시간", 2.0, 4.0),
+        ("내일 API 설계 2시간 to 4시간", 2.0, 4.0),
+        ("내일 리서치 반나절에서 하루", 4.0, 8.0),
+    ],
+)
+def test_duration_range_phrases_extract_minimum_maximum_and_average(text, expected_minimum, expected_maximum):
+    result = parse_natural_task(text, reference_date=date(2026, 12, 10))
+
+    assert result["estimated_hours"] == expected_minimum
+    assert result["estimated_max_hours"] == expected_maximum
+    assert result["average_estimated_hours"] == (expected_minimum + expected_maximum) / 2
+    assert result["needs_confirmation"] is False
+
+
+@pytest.mark.parametrize(("text", "expected_hours"), [("내일 문서 작성 한 시간", 1.0), ("내일 문서 작성 두 시간", 2.0), ("내일 문서 작성 세 시간", 3.0)])
+def test_korean_numeral_hours_are_parsed_as_single_duration(text, expected_hours):
+    result = parse_natural_task(text, reference_date=date(2026, 12, 10))
+
+    assert result["estimated_hours"] == expected_hours
+    assert result["estimated_max_hours"] == expected_hours
+    assert result["average_estimated_hours"] == expected_hours
+    assert result["needs_confirmation"] is False
+
+
+def test_multiple_unrelated_duration_expressions_require_confirmation():
+    result = parse_natural_task("내일 인프라 구성 2~4시간, 문서 검토 1시간", reference_date=date(2026, 12, 10))
+
+    assert result["estimated_hours"] is None
+    assert result["estimated_max_hours"] is None
+    assert result["average_estimated_hours"] is None
+    assert result["needs_confirmation"] is True
+    warnings = result["warnings"]
+    assert isinstance(warnings, list)
+    assert any("소요시간 표현이 여러 개" in warning for warning in warnings)
+
+
 @pytest.mark.parametrize(
     "text",
     ["내일 고객사 검토", "고객사 검토 2시간", "내일 모레 검토 2시간", "내일 검토 1시간 30분 20분", "내일 검토 0시간", "내일 검토 -1시간", "2026-02-30 검토 1시간"],

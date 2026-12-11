@@ -83,16 +83,21 @@ def _valid_task_frame(records: object) -> pd.DataFrame | None:
     frame = pd.DataFrame(records)
     if not TASK_REQUIRED_COLUMNS.issubset(frame.columns):
         return None
+    if "estimated_max_hours" not in frame.columns:
+        frame["estimated_max_hours"] = frame["estimated_hours"]
+    else:
+        frame["estimated_max_hours"] = frame["estimated_max_hours"].where(frame["estimated_max_hours"].notna(), frame["estimated_hours"])
     if frame.empty:
         return frame.reindex(columns=sorted(TASK_REQUIRED_COLUMNS))
     try:
         ids = pd.to_numeric(frame["id"], errors="raise").astype(int)
         importance = pd.to_numeric(frame["importance"], errors="raise").astype(int)
         hours = pd.to_numeric(frame["estimated_hours"], errors="raise").astype(float)
+        max_hours = pd.to_numeric(frame["estimated_max_hours"], errors="raise").astype(float)
         due_dates = pd.to_datetime(frame["due_date"], format="%Y-%m-%d", errors="raise")
     except (TypeError, ValueError):
         return None
-    if (ids <= 0).any() or ids.duplicated().any() or not importance.between(1, 5).all() or (hours <= 0).any() or due_dates.isna().any():
+    if (ids <= 0).any() or ids.duplicated().any() or not importance.between(1, 5).all() or (hours <= 0).any() or (max_hours < hours).any() or due_dates.isna().any():
         return None
     for field, limit in {"task_name": 100, "project": 80, "assignee": 50, "description": 1000}.items():
         if frame[field].map(lambda item: isinstance(item, str) and len(item) <= limit).eq(False).any():
